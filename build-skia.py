@@ -81,6 +81,32 @@ MAC_MIN_VERSION = "10.15"
 IOS_MIN_VERSION = "14.0"  # Dawn requires iOS 14.0+ for C++ atomic wait/notify
 VISIONOS_MIN_VERSION = "1.0"
 
+# Skia builds its C++ with -fno-exceptions. Without unwind tables, clang emits
+# no unwind information for those functions on Apple arm64 (and not reliably
+# elsewhere). Consumers link these static archives into binaries that do use
+# C++ exceptions, and the linker may keep Skia's copy of a shared inline
+# instantiation (for example a std::string member). An exception raised
+# through such a frame then cannot be unwound and the process terminates
+# instead of reaching the consumer's handler. Unwind tables keep every Skia
+# frame unwindable without enabling exceptions inside Skia.
+UNWIND_TABLES_CFLAG = "-funwind-tables"
+UNWIND_TABLE_PLATFORMS = ("mac", "ios", "visionos", "linux")
+# Skia builds Dawn through CMake (third_party/dawn/build_dawn.py), which does
+# not receive GN's extra_cflags, so the same flag is added to Dawn's own list.
+DAWN_CXX_FLAGS_ANCHOR = '    cxx_flags.append("-w") # Silence warnings\n'
+DAWN_UNWIND_TABLES_LINE = (
+    f'    cxx_flags.append("{UNWIND_TABLES_CFLAG}")  # skia-builder: keep Dawn frames unwindable\n'
+)
+
+
+def add_dawn_unwind_tables(content):
+    """Return build_dawn.py content that passes unwind tables to Dawn's CMake build."""
+    if DAWN_UNWIND_TABLES_LINE in content:
+        return content
+    if content.count(DAWN_CXX_FLAGS_ANCHOR) != 1:
+        raise RuntimeError("expected exactly one Dawn cxx_flags anchor in build_dawn.py")
+    return content.replace(DAWN_CXX_FLAGS_ANCHOR, DAWN_CXX_FLAGS_ANCHOR + DAWN_UNWIND_TABLES_LINE, 1)
+
 # Unicode backend configuration
 USE_LIBGRAPHEME = False  # Set to True to use libgrapheme instead of ICU
 
@@ -313,10 +339,6 @@ PLATFORM_GN_ARGS_CPU = {
     skia_use_metal = false
     target_os = "ios"
     skia_ios_use_signing = false
-    extra_cflags = [
-        "-miphoneos-version-min={IOS_MIN_VERSION}",
-        "-I../../../src/skia/third_party/externals/expat/lib"
-    ]
     extra_cflags_c = ["-Wno-error"]
     """,
 
@@ -543,6 +565,14 @@ class SkiaBuildScript:
         else:
             gn_args += PLATFORM_GN_ARGS[self.platform]
         gn_args += RELEASE_GN_ARGS
+        # GN rejects a second assignment of an unused argument, so every
+        # extra_cflags contribution is collected here and emitted once below.
+        extra_cflags = []
+        if self.variant == "cpu" and self.platform == "ios":
+            extra_cflags += [
+                f"-miphoneos-version-min={IOS_MIN_VERSION}",
+                "-I../../../src/skia/third_party/externals/expat/lib",
+            ]
 
         if self.config == 'Debug':
             gn_args += "is_debug = true\n"
@@ -552,7 +582,7 @@ class SkiaBuildScript:
             gn_args += "is_official_build = true\n"
 
         if self.platform == "mac":
-            gn_args += f"target_cpu = \"{arch}\""
+            gn_args += f"target_cpu = \"{arch}\"\n"
         elif self.platform == "ios":
             cpu = "arm64" if arch == "arm64" else "x64"
             gn_args += f'target_cpu = "{cpu}"\n'
@@ -572,12 +602,11 @@ class SkiaBuildScript:
                 )
                 sdk_path = sdk_result.stdout.strip()
                 colored_print(f"Using iOS Simulator SDK: {sdk_path}", Colors.OKBLUE)
-                gn_args += f'''extra_cflags = [
-        "-target", "{arch}-apple-ios{IOS_MIN_VERSION}-simulator",
-        "-isysroot", "{sdk_path}",
-        "-I../../../src/skia/third_party/externals/expat/lib"
-    ]
-'''
+                extra_cflags += [
+                    "-target", f"{arch}-apple-ios{IOS_MIN_VERSION}-simulator",
+                    "-isysroot", sdk_path,
+                    "-I../../../src/skia/third_party/externals/expat/lib",
+                ]
             else:
                 # iOS Device build - use default SDK
                 sdk_result = subprocess.run(
@@ -586,12 +615,11 @@ class SkiaBuildScript:
                 )
                 sdk_path = sdk_result.stdout.strip()
                 colored_print(f"Using iOS Device SDK: {sdk_path}", Colors.OKBLUE)
-                gn_args += f'''extra_cflags = [
-        "-target", "{arch}-apple-ios{IOS_MIN_VERSION}",
-        "-isysroot", "{sdk_path}",
-        "-I../../../src/skia/third_party/externals/expat/lib"
-    ]
-'''
+                extra_cflags += [
+                    "-target", f"{arch}-apple-ios{IOS_MIN_VERSION}",
+                    "-isysroot", sdk_path,
+                    "-I../../../src/skia/third_party/externals/expat/lib",
+                ]
         elif self.platform == "visionos":
             gn_args += "target_cpu = \"arm64\"\n"
 
@@ -614,12 +642,12 @@ class SkiaBuildScript:
 
             # Add extra_cflags and extra_asmflags with target and sysroot to override iOS defaults
             # extra_asmflags is needed for ICU data file (icudtl_dat.o) to get correct platform metadata
-            gn_args += f'''extra_cflags = [
-        "-target", "arm64-apple-xros{VISIONOS_MIN_VERSION}{target_suffix}",
-        "-isysroot", "{sdk_path}",
-        "-I../../../src/skia/third_party/externals/expat/lib"
-    ]
-    extra_asmflags = [
+            extra_cflags += [
+                "-target", f"arm64-apple-xros{VISIONOS_MIN_VERSION}{target_suffix}",
+                "-isysroot", sdk_path,
+                "-I../../../src/skia/third_party/externals/expat/lib",
+            ]
+            gn_args += f'''extra_asmflags = [
         "-target", "arm64-apple-xros{VISIONOS_MIN_VERSION}{target_suffix}",
         "-isysroot", "{sdk_path}"
     ]
@@ -629,7 +657,7 @@ class SkiaBuildScript:
                 crt_flag = "/MDd" if self.config == "Debug" else "/MD"
             else:
                 crt_flag = "/MTd" if self.config == "Debug" else "/MT"
-            gn_args += f"extra_cflags = [\"{crt_flag}\"]\n"
+            extra_cflags.append(crt_flag)
             # Map architecture names to GN target_cpu values
             if arch == "Win32":
                 gn_args += "target_cpu = \"x86\"\n"
@@ -662,6 +690,11 @@ class SkiaBuildScript:
             gn_args += f"target_cpu = \"{'arm64' if arch == 'arm64' else 'x64'}\"\n"
         elif self.platform == "wasm":
             gn_args += "target_cpu = \"wasm\"\n"
+
+        if self.platform in UNWIND_TABLE_PLATFORMS:
+            extra_cflags.append(UNWIND_TABLES_CFLAG)
+        if extra_cflags:
+            gn_args += "extra_cflags = [" + ", ".join(f'"{flag}"' for flag in extra_cflags) + "]\n"
 
         colored_print(f"Generating gn args for {self.platform} {arch} ({self.variant}) settings:", Colors.OKBLUE)
         colored_print(f"{gn_args}", Colors.OKGREEN)
@@ -1032,6 +1065,17 @@ if (skia_use_angle) {
             cmake_utils.write_text(new_content)
             colored_print(f"Dawn CMake CRT set to {runtime} (ABSL_MSVC_STATIC_RUNTIME={absl})", Colors.OKGREEN)
 
+    def patch_dawn_unwind_tables(self):
+        """Give Dawn's CMake build the same unwind tables as the GN-built Skia code."""
+        if self.platform not in UNWIND_TABLE_PLATFORMS or self.variant != "gpu":
+            return
+        build_dawn = SKIA_SRC_DIR / "third_party" / "dawn" / "build_dawn.py"
+        content = build_dawn.read_text()
+        new_content = add_dawn_unwind_tables(content)
+        if new_content != content:
+            build_dawn.write_text(new_content)
+            colored_print(f"Dawn CMake flags now include {UNWIND_TABLES_CFLAG}", Colors.OKGREEN)
+
     def package_generated_dawn_headers(self, build_dir, dest_dir):
         """Copy generated Dawn headers from build output to package.
         Falls back to copying from existing macOS build if headers not found locally."""
@@ -1238,6 +1282,8 @@ if (skia_use_angle) {
         """
         if self.platform == "win":
             gn_args += f'crt = "{self.crt}"\n'
+        if self.platform in UNWIND_TABLE_PLATFORMS:
+            gn_args += 'unwind_tables = true\n'
         # Remove leading whitespace from each line while preserving structure
         lines = [line.strip() for line in gn_args.strip().splitlines()]
         return '\n'.join(line for line in lines if line)
@@ -1343,6 +1389,7 @@ if (skia_use_angle) {
         self.sync_deps()
         self.apply_patches()
         self.patch_dawn_crt_runtime()
+        self.patch_dawn_unwind_tables()
         self.patch_angle_build_gn()
 
         if "universal" in self.archs or self.xcframework:

@@ -71,6 +71,7 @@ build/
 ```
 
 **Key configuration:**
+- `UNWIND_TABLES_CFLAG` (`-funwind-tables`) is added once to `extra_cflags` for mac, iOS, visionOS and Linux, and to Dawn's CMake flags (`patch_dawn_unwind_tables()`). Skia and Dawn build C++ with `-fno-exceptions`; without unwind tables their copies of shared inline instantiations (for example `std::string` members) can win at link time and make consumer exceptions terminate. Keep every `extra_cflags` contribution in the single list emitted by `generate_gn_args()`
 - `USE_LIBGRAPHEME` constant (line 81) toggles between libgrapheme and ICU for Unicode
 - `MAC_MIN_VERSION` / `IOS_MIN_VERSION` set deployment targets
 - `EXCLUDE_DEPS` lists Skia dependencies to skip during sync
