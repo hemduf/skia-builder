@@ -509,46 +509,60 @@ jobs:
           path: Skia.xcframework.zip
 
   create-release:
-    if: ${{ inputs.publish_arm64_run_id == '' && !inputs.skip_release && inputs.platforms == 'all' }}
+    # Runs even when some builds did not: hosted macOS runners are
+    # capacity-limited, and one job that never got a runner must not hold back
+    # the packages that did build. Each built package is published on its own;
+    # after "Re-run failed jobs" builds the rest, this job runs again and adds
+    # them. Skipped only when the run itself is cancelled.
+    if: ${{ !cancelled() && inputs.publish_arm64_run_id == '' && !inputs.skip_release && inputs.platforms == 'all' }}
     needs: [build-skia, create-xcframework]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - name: Download artifacts
         uses: actions/download-artifact@v7
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v3
         with:
-          body: |
-            https://raw.githubusercontent.com/google/skia/${{ needs.build-skia.outputs.skia_branch }}/RELEASE_NOTES.md
-          tag_name: ${{ needs.build-skia.outputs.skia_branch }}${{ inputs.test_mode && '-test' || '' }}
-          name: ${{ needs.build-skia.outputs.skia_branch }}${{ inputs.test_mode && ' (Test)' || '' }}
-          draft: false
-          prerelease: ${{ inputs.test_mode }}
-          files: |
-            ./skia-build-mac-universal-gpu-release/skia-build-mac-universal-gpu-release.zip
-            ./skia-build-mac-arm64-gpu-release/skia-build-mac-arm64-gpu-release.zip
-            ./skia-build-mac-x86_64-gpu-release/skia-build-mac-x86_64-gpu-release.zip
-            ./skia-build-ios-device-arm64-gpu-release/skia-build-ios-device-arm64-gpu-release.zip
-            ./skia-build-ios-simulator-arm64-x86_64-gpu-release/skia-build-ios-simulator-arm64-x86_64-gpu-release.zip
-            ./skia-build-visionos-device-arm64-gpu-release/skia-build-visionos-device-arm64-gpu-release.zip
-            ./skia-build-visionos-simulator-arm64-gpu-release/skia-build-visionos-simulator-arm64-gpu-release.zip
-            ./skia-build-win-x64-gpu-release/skia-build-win-x64-gpu-release.zip
-            ./skia-build-win-x64-gpu-debug/skia-build-win-x64-gpu-debug.zip
-            ./skia-build-win-x64-gpu-md-release/skia-build-win-x64-gpu-md-release.zip
-            ./skia-build-win-x64-gpu-md-debug/skia-build-win-x64-gpu-md-debug.zip
-            ./skia-build-win-arm64-gpu-release/skia-build-win-arm64-gpu-release.zip
-            ./skia-build-win-arm64-gpu-debug/skia-build-win-arm64-gpu-debug.zip
-            ./skia-build-win-arm64-gpu-md-release/skia-build-win-arm64-gpu-md-release.zip
-            ./skia-build-win-arm64-gpu-md-debug/skia-build-win-arm64-gpu-md-debug.zip
-            ./skia-build-linux-x64-gpu-release/skia-build-linux-x64-gpu-release.zip
-            ./skia-build-linux-arm64-gpu-release/skia-build-linux-arm64-gpu-release.zip
-            ./skia-build-wasm-wasm32-gpu-release/skia-build-wasm-wasm32-gpu-release.zip
-            ./Skia.xcframework/Skia.xcframework.zip
+          path: artifacts
+
+      - name: Publish built packages
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m153' }}
+          TAG_SUFFIX: ${{ inputs.test_mode && '-test' || '' }}
+          TITLE_SUFFIX: ${{ inputs.test_mode && ' (Test)' || '' }}
+          PRERELEASE: ${{ inputs.test_mode && '--prerelease' || '' }}
+        shell: bash
+        run: |
+          python3 tools/publish_release_assets.py --repo "$GITHUB_REPOSITORY" \
+            --tag "${SKIA_BRANCH}${TAG_SUFFIX}" --title "${SKIA_BRANCH}${TITLE_SUFFIX}" \
+            --notes "https://raw.githubusercontent.com/google/skia/${SKIA_BRANCH}/RELEASE_NOTES.md" \
+            $PRERELEASE --directory artifacts \
+            skia-build-mac-universal-gpu-release.zip \
+            skia-build-mac-arm64-gpu-release.zip \
+            skia-build-mac-x86_64-gpu-release.zip \
+            skia-build-ios-device-arm64-gpu-release.zip \
+            skia-build-ios-simulator-arm64-x86_64-gpu-release.zip \
+            skia-build-visionos-device-arm64-gpu-release.zip \
+            skia-build-visionos-simulator-arm64-gpu-release.zip \
+            skia-build-win-x64-gpu-release.zip \
+            skia-build-win-x64-gpu-debug.zip \
+            skia-build-win-x64-gpu-md-release.zip \
+            skia-build-win-x64-gpu-md-debug.zip \
+            skia-build-win-arm64-gpu-release.zip \
+            skia-build-win-arm64-gpu-debug.zip \
+            skia-build-win-arm64-gpu-md-release.zip \
+            skia-build-win-arm64-gpu-md-debug.zip \
+            skia-build-linux-x64-gpu-release.zip \
+            skia-build-linux-arm64-gpu-release.zip \
+            skia-build-wasm-wasm32-gpu-release.zip \
+            Skia.xcframework.zip
 
   publish-reviewed-arm64:
     if: ${{ inputs.publish_arm64_run_id != '' }}
