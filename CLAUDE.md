@@ -96,7 +96,7 @@ This approach was informed by research into:
 
 ## CI
 
-The GitHub Actions workflow (`.github/workflows/build-skia.yml`) builds all platforms in parallel and creates releases tagged with the Skia branch name.
+The GitHub Actions workflow (`.github/workflows/build-skia.yml`) builds all platforms in parallel and creates releases tagged with the Skia branch name. Publication is per package: `create-release` runs even when some builds did not (a hosted macOS runner was never acquired) and `tools/publish_release_assets.py` uploads each package that built, leaving assets with an identical SHA-256 in place; "Re-run failed jobs" then builds and adds the rest.
 
 **Workflow inputs:**
 - `skia_branch` - Skia branch to build (default: `chrome/m153`)
