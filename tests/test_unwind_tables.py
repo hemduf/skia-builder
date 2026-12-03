@@ -115,6 +115,16 @@ class DawnUnwindTablesPatchTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Dawn cxx_flags anchor"):
             build_skia.add_dawn_unwind_tables("cxx_flags = []\n")
 
+    def test_visionos_flag_override_keeps_unwind_tables(self):
+        # get_visionos_settings() replaces CMAKE_C_FLAGS/CMAKE_CXX_FLAGS after
+        # build_dawn.py set them, so it must repeat the unwind-table flag.
+        source = (REPO_ROOT / "patches" / "apply_dawn_ios_visionos.py").read_text()
+        overrides = re.findall(r'-DCMAKE_(?:C|CXX)_FLAGS=([^"]*)"', source)
+        self.assertTrue(overrides)
+        for flags in overrides:
+            with self.subTest(flags=flags):
+                self.assertIn(UNWIND, flags.split())
+
 
 if __name__ == "__main__":
     unittest.main()
