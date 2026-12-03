@@ -160,7 +160,9 @@ jobs:
         run: |
           LIB="build/linux-cpu/lib/Release/${{ matrix.arch }}/libskia.a"
           test -f "$LIB"
-          MEMBER=$(llvm-ar t "$LIB" | head -n 1)
+          # sed reads the whole listing: head would close the pipe early and,
+          # under pipefail, llvm-ar's write error fails the step.
+          MEMBER=$(llvm-ar t "$LIB" | sed -n '1p')
           test -n "$MEMBER"
           llvm-ar p "$LIB" "$MEMBER" > /tmp/skia-cpu-smoke.o
           llvm-readelf -h /tmp/skia-cpu-smoke.o | tee /tmp/skia-cpu-readelf.txt
