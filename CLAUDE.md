@@ -98,6 +98,8 @@ This approach was informed by research into:
 
 The GitHub Actions workflow (`.github/workflows/build-skia.yml`) builds all platforms in parallel and creates releases tagged with the Skia branch name.
 
+`retry-runner-capacity.yml` runs every 20 minutes and re-runs the failed jobs of the newest Build Skia run when every unsuccessful job was cancelled because no hosted runner acquired it (macOS arm64 capacity). Genuine failures and manual cancellations are not retried; the attempt count is bounded (`tools/retry_runner_capacity.py`). Trigger it with `-f dry_run=true` to see its decision.
+
 **Workflow inputs:**
 - `skia_branch` - Skia branch to build (default: `chrome/m153`)
 - `platforms` - Platforms to build, comma-separated or `all` (default: `all`)

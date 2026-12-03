@@ -1,0 +1,40 @@
+name: Retry runner-capacity cancellations
+
+# Hosted macOS arm64 runners are capacity-limited: Build Skia jobs that no
+# runner acquires end "cancelled". This re-runs only those jobs, at a fixed
+# interval, until they build or the attempt limit is reached. Genuine build
+# failures and manual cancellations are never retried.
+
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Report the decisions without re-running anything'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: retry-runner-capacity
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Re-run jobs that no runner acquired
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: python3 tools/retry_runner_capacity.py --repo "$GITHUB_REPOSITORY" $DRY_RUN
