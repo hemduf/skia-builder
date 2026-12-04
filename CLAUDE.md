@@ -96,13 +96,13 @@ This approach was informed by research into:
 
 ## CI
 
-The GitHub Actions workflow (`.github/workflows/build-skia.yml`) builds all platforms in parallel and creates releases tagged with the Skia branch name. Publication is per package: `create-release` runs even when some builds did not (a hosted macOS runner was never acquired) and `tools/publish_release_assets.py` uploads each package that built, leaving assets with an identical SHA-256 in place; "Re-run failed jobs" then builds and adds the rest. A run with `platforms` set to a subset (and `skip_release` false) publishes only those platforms' packages and leaves every other asset unchanged; builds are not reproducible, so rebuild only the platforms whose package must change.
+The GitHub Actions workflow (`.github/workflows/build-skia.yml`) builds all platforms in parallel and creates releases tagged with the Skia branch name. Publication is per package: `create-release` runs even when some builds did not (a hosted macOS runner was never acquired) and `tools/publish_release_assets.py` uploads each package that built, leaving assets with an identical SHA-256 in place; "Re-run failed jobs" then builds and adds the rest. A run with `platforms` set to a subset (and `skip_release` false) publishes only those platforms' packages and leaves every other asset unchanged; builds are not reproducible, so rebuild only the platforms whose package must change. The matrix lives in `.github/build-skia-matrix.json`; the `plan` job filters it with `tools/select_build_matrix.py` before any build job exists, so unselected platforms request no runner (an unselected macOS entry would otherwise hold the run until a capacity-limited runner took its empty job). Unknown platform names fail the `plan` job.
 
 `retry-runner-capacity.yml` runs every 20 minutes and re-runs the failed jobs of the newest Build Skia run when every unsuccessful job was cancelled because no hosted runner acquired it (macOS arm64 capacity). Genuine failures and manual cancellations are not retried; the attempt count is bounded (`tools/retry_runner_capacity.py`). Trigger it with `-f dry_run=true` to see its decision.
 
 **Workflow inputs:**
 - `skia_branch` - Skia branch to build (default: `chrome/m153`)
-- `platforms` - Platforms to build, comma-separated or `all` (default: `all`)
+- `platforms` - Platforms to build, comma-separated or `all` (default: `all`); names are the `platform` values of `.github/build-skia-matrix.json`: `mac`, `ios`, `visionos`, `win`, `linux`, `wasm`
 - `skip_release` - Skip creating release, useful for testing (default: `false`)
 - `test_mode` - Skip actual build, create dummy files (default: `false`)
 
