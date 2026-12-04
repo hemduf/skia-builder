@@ -10,7 +10,9 @@ The GN Args are supplied in constants which you will need to tweak if you want t
 
 ## Building
 
-Skia's build scripts requires ninja and python3 to be installed on all platforms. Emscripten is installed via skia.
+Skia's build scripts requires ninja and python3 to be installed on all platforms.
+
+WebAssembly builds install their own Emscripten release (default `7.0.1`, `-emscripten-version` selects another) into `build/tmp/emsdk` and pass it to GN as `skia_emsdk_dir`. The wasm archive records the release in `wasm-gpu/emscripten_version.txt` and `gn_args.txt`. Link the archive with exactly that release: Emscripten links its own libc++ statically and keeps no ABI between releases. For example, Skia built with 4.0.7 references an out-of-line `std::align` that the libc++ of Emscripten 7 no longer exports.
 
 ## Helper commands
 
@@ -40,7 +42,7 @@ make serve-wasm # Serve the WASM example
 The script is called as follows
 
 ```
-build-skia.py [-h] [-config {Debug,Release}] [-archs ARCHS] [-branch BRANCH] [--shallow] {mac,ios,visionos,win,linux,wasm,xcframework}
+build-skia.py [-h] [-config {Debug,Release}] [-archs ARCHS] [-branch BRANCH] [-emscripten-version VERSION] [--shallow] {mac,ios,visionos,win,linux,wasm,xcframework}
 ```
 
 ## Building on macOS
