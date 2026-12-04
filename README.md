@@ -193,7 +193,7 @@ Linux is built for both x64 and ARM64; the ARM64 job runs natively on `ubuntu-24
 | Input | Description | Default |
 |-------|-------------|---------|
 | `skia_branch` | Skia branch to build | `chrome/m153` |
-| `platforms` | Platforms to build (comma-separated or `all`) | `all` |
+| `platforms` | Platforms to build (comma-separated or `all`); a subset publishes only its packages | `all` |
 | `skip_release` | Skip creating release | `false` |
 | `test_mode` | Skip build, create dummy files | `false` |
 

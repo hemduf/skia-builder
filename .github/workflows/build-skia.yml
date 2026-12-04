@@ -513,8 +513,10 @@ jobs:
     # capacity-limited, and one job that never got a runner must not hold back
     # the packages that did build. Each built package is published on its own;
     # after "Re-run failed jobs" builds the rest, this job runs again and adds
-    # them. Skipped only when the run itself is cancelled.
-    if: ${{ !cancelled() && inputs.publish_arm64_run_id == '' && !inputs.skip_release && inputs.platforms == 'all' }}
+    # them. Skipped only when the run itself is cancelled. A run limited to some
+    # platforms publishes only their packages and leaves the other assets as
+    # they are, so one platform can be rebuilt without changing the others.
+    if: ${{ !cancelled() && inputs.publish_arm64_run_id == '' && !inputs.skip_release }}
     needs: [build-skia, create-xcframework]
     runs-on: ubuntu-latest
     timeout-minutes: 30
