@@ -20,7 +20,7 @@ python3 build-skia.py ios                          # iOS (arm64 + x86_64 simulat
 python3 build-skia.py visionos                     # visionOS (arm64)
 python3 build-skia.py win                          # Windows x64
 python3 build-skia.py linux                        # Linux x64
-python3 build-skia.py wasm                         # WebAssembly
+python3 build-skia.py wasm                         # WebAssembly (Emscripten 7.0.1 by default; -emscripten-version)
 python3 build-skia.py xcframework                  # Apple XCFramework (macOS + iOS)
 
 # Options

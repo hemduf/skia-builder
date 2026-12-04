@@ -13,7 +13,8 @@ WASM_EXAMPLE_BUILD_DIR = $(shell pwd)/example/build-wasm
 
 # Skia paths
 SKIA_SRC_DIR = $(BUILD_DIR)/src/skia
-EMSDK_PATH = $(SKIA_SRC_DIR)/third_party/externals/emsdk
+# build-skia.py activates the pinned Emscripten release here for wasm builds.
+EMSDK_PATH = $(BUILD_DIR)/tmp/emsdk
 
 HTTP_PORT = 8080
 

@@ -69,6 +69,19 @@ SKIA_SRC_DIR = BASE_DIR / "src" / "skia"
 TMP_DIR = BASE_DIR / "tmp" / "skia"
 ACTIVATE_EMSDK_PATH = SKIA_SRC_DIR / "bin" / "activate-emsdk"
 
+# The Emscripten release that compiles the wasm32 archive. Prebuilt static
+# libraries are tied to the Emscripten release that built them: its libc++ is
+# linked statically and keeps no ABI across releases. For example, objects
+# built by 4.0.7 reference an out-of-line std::align that the libc++ of 7.0
+# no longer exports. Skia only pins a release for its own CanvasKit builds
+# (bin/activate-emsdk), so this release is chosen here, passed to GN through
+# skia_emsdk_dir and recorded in the archive as EMSCRIPTEN_VERSION_FILE.
+# Consumers must link the archive with this exact release.
+DEFAULT_EMSCRIPTEN_VERSION = "7.0.1"
+EMSDK_GIT_URL = "https://github.com/emscripten-core/emsdk.git"
+EMSDK_DIR = BASE_DIR / "tmp" / "emsdk"
+EMSCRIPTEN_VERSION_FILE = "emscripten_version.txt"
+
 # Platform-specific library directories
 MAC_LIB_DIR = BASE_DIR / "mac" / "lib"
 IOS_LIB_DIR = BASE_DIR / "ios" / "lib"
@@ -422,6 +435,7 @@ class SkiaBuildScript:
         self.variant = "gpu"
         self.target = "all"  # device, simulator, or all
         self.crt = "MT"  # Windows CRT linkage: MT (static) or MD (dynamic)
+        self.emscripten_version = DEFAULT_EMSCRIPTEN_VERSION
 
     def parse_arguments(self):
         parser = argparse.ArgumentParser(description="Build Skia for macOS, iOS, visionOS, Windows, Linux and WebAssembly")
@@ -436,6 +450,9 @@ class SkiaBuildScript:
                            help="Build target for iOS/visionOS: device, simulator, or all")
         parser.add_argument("-crt", choices=["MT", "MD"], default="MT",
                            help="Windows CRT linkage: MT (static, default) or MD (dynamic). No effect on other platforms")
+        parser.add_argument("-emscripten-version", default=DEFAULT_EMSCRIPTEN_VERSION,
+                           help=f"Emscripten release for wasm builds (default: {DEFAULT_EMSCRIPTEN_VERSION}). "
+                                "Consumers must link the archive with the same release")
         parser.add_argument("--shallow", action="store_true", help="Perform a shallow clone of the Skia repository")
         parser.add_argument("--zip-all", action="store_true",
                            help="Create a zip archive containing all platform libraries")
@@ -460,6 +477,9 @@ class SkiaBuildScript:
         self.variant = args.variant
         self.target = args.target
         self.crt = args.crt
+        if not re.fullmatch(r"\d+\.\d+\.\d+", args.emscripten_version):
+            parser.error(f"-emscripten-version must be a release such as {DEFAULT_EMSCRIPTEN_VERSION}")
+        self.emscripten_version = args.emscripten_version
         if self.crt == "MD" and self.platform != "win":
             colored_print("Warning: -crt MD only affects Windows; ignoring.", Colors.WARNING)
             self.crt = "MT"
@@ -548,6 +568,33 @@ class SkiaBuildScript:
             str(DEPOT_TOOLS_PATH),
             os.environ["PATH"],
         ])
+
+    def emsdk_commands(self):
+        """Commands that provide an activated emsdk at self.emscripten_version."""
+        version = self.emscripten_version
+        emsdk = str(EMSDK_DIR / "emsdk.py")
+        commands = []
+        if not (EMSDK_DIR / "emsdk.py").exists():
+            # The emsdk tag of a release lists that release among its known versions.
+            commands.append(["git", "clone", "--depth", "1", "--branch", version,
+                             EMSDK_GIT_URL, str(EMSDK_DIR)])
+        else:
+            commands += [
+                ["git", "-C", str(EMSDK_DIR), "fetch", "--depth", "1", "origin", "tag", version],
+                ["git", "-C", str(EMSDK_DIR), "checkout", "--detach", version],
+            ]
+        commands += [
+            [sys.executable, emsdk, "install", version],
+            [sys.executable, emsdk, "activate", version],
+        ]
+        return commands
+
+    def setup_emsdk(self):
+        if self.platform != "wasm":
+            return
+        colored_print(f"Activating Emscripten {self.emscripten_version} in {EMSDK_DIR}", Colors.OKBLUE)
+        for command in self.emsdk_commands():
+            subprocess.run(command, check=True)
 
     def sync_deps(self):
         os.chdir(SKIA_SRC_DIR)
@@ -690,6 +737,8 @@ class SkiaBuildScript:
             gn_args += f"target_cpu = \"{'arm64' if arch == 'arm64' else 'x64'}\"\n"
         elif self.platform == "wasm":
             gn_args += "target_cpu = \"wasm\"\n"
+            # Build with the pinned release instead of Skia's bundled emsdk.
+            gn_args += f'skia_emsdk_dir = "{EMSDK_DIR.as_posix()}"\n'
 
         if self.platform in UNWIND_TABLE_PLATFORMS:
             extra_cflags.append(UNWIND_TABLES_CFLAG)
@@ -1284,6 +1333,8 @@ if (skia_use_angle) {
             gn_args += f'crt = "{self.crt}"\n'
         if self.platform in UNWIND_TABLE_PLATFORMS:
             gn_args += 'unwind_tables = true\n'
+        if self.platform == "wasm":
+            gn_args += f'emscripten_version = "{self.emscripten_version}"\n'
         # Remove leading whitespace from each line while preserving structure
         lines = [line.strip() for line in gn_args.strip().splitlines()]
         return '\n'.join(line for line in lines if line)
@@ -1308,6 +1359,10 @@ if (skia_use_angle) {
                 f.write(self.generate_gn_args_summary(arch))
                 f.write("\n")
         colored_print(f"GN args summary written to {summary_file}", Colors.OKGREEN)
+        if self.platform == "wasm":
+            version_file = summary_file.parent / EMSCRIPTEN_VERSION_FILE
+            version_file.write_text(f"{self.emscripten_version}\n")
+            colored_print(f"Emscripten version written to {version_file}", Colors.OKGREEN)
 
     def modify_deps(self):
         deps_path = SKIA_SRC_DIR / "DEPS"
@@ -1387,6 +1442,7 @@ if (skia_use_angle) {
         # self.patch_activate_emsdk()
 
         self.sync_deps()
+        self.setup_emsdk()
         self.apply_patches()
         self.patch_dawn_crt_runtime()
         self.patch_dawn_unwind_tables()
