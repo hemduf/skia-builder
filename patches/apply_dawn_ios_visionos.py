@@ -31,14 +31,16 @@ def apply_patches(skia_dir: Path):
     content = args_gni.read_text()
 
     if "dawn_target_platform" not in content:
+        # Anchor on the opening of the block: Skia keeps adding arguments at
+        # its end (M158 added dawn_use_agility_sdk after dawn_enable_vulkan).
         new_content = replace_once(args_gni, content,
-            '  dawn_enable_vulkan = is_linux || is_android\n}',
-            '''  dawn_enable_vulkan = is_linux || is_android
-
+            'declare_args() {\n',
+            '''declare_args() {
   # Target platform override for visionOS builds (which use target_os=ios as a workaround)
   # Set to "visionos" when building for visionOS, otherwise leave as empty string
   dawn_target_platform = ""
-}'''
+
+'''
         )
         args_gni.write_text(new_content)
         print("  Patched args.gni")
