@@ -5,10 +5,10 @@ on:
   workflow_dispatch:
     inputs:
       skia_branch:
-        description: 'Skia branch to build (e.g., chrome/m153)'
+        description: 'Skia branch to build (e.g., chrome/m158)'
         required: false
         type: string
-        default: 'chrome/m153'
+        default: 'chrome/m158'
       platforms:
         description: 'Platforms to build (comma-separated, or "all")'
         required: false
@@ -34,9 +34,24 @@ on:
         required: false
         type: boolean
         default: true
+      mac_min_version:
+        description: 'Minimum macOS deployment target (empty = script default)'
+        required: false
+        type: string
+        default: ''
+      ios_min_version:
+        description: 'Minimum iOS deployment target (empty = script default)'
+        required: false
+        type: string
+        default: ''
+      visionos_min_version:
+        description: 'Minimum visionOS deployment target (empty = script default)'
+        required: false
+        type: string
+        default: ''
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.skia_branch || 'chrome/m153' }}-${{ inputs.platforms || 'all' }}-${{ inputs.skip_release && 'skip-release' || 'release' }}-${{ inputs.publish_arm64_run_id || 'build' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.skia_branch || 'chrome/m158' }}-${{ inputs.platforms || 'all' }}-${{ inputs.skip_release && 'skip-release' || 'release' }}-${{ inputs.publish_arm64_run_id || 'build' }}
   cancel-in-progress: ${{ inputs.publish_arm64_run_id == '' }}
 
 env:
@@ -73,8 +88,9 @@ jobs:
         # Entries live in .github/build-skia-matrix.json.
         include: ${{ fromJSON(needs.plan.outputs.include) }}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental == true }}
     env:
-      SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m153' }}
+      SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m158' }}
     outputs:
       skia_branch: ${{ steps.skia_branch.outputs.skia_branch }}
     steps:
@@ -199,8 +215,18 @@ jobs:
           if [ -n "${{ matrix.crt }}" ]; then
             CRT_ARG="-crt ${{ matrix.crt }}"
           fi
+          MIN_VERSION_ARGS=""
+          if [ -n "${{ inputs.mac_min_version }}" ]; then
+            MIN_VERSION_ARGS="$MIN_VERSION_ARGS -mac-min-version ${{ inputs.mac_min_version }}"
+          fi
+          if [ -n "${{ inputs.ios_min_version }}" ]; then
+            MIN_VERSION_ARGS="$MIN_VERSION_ARGS -ios-min-version ${{ inputs.ios_min_version }}"
+          fi
+          if [ -n "${{ inputs.visionos_min_version }}" ]; then
+            MIN_VERSION_ARGS="$MIN_VERSION_ARGS -visionos-min-version ${{ inputs.visionos_min_version }}"
+          fi
           CONFIG="${{ matrix.config || 'Release' }}"
-          python3 build-skia.py ${{ matrix.platform }} -variant ${{ matrix.variant }} -config $CONFIG --shallow -branch ${{ env.SKIA_BRANCH }} $ARCH_ARG $TARGET_ARG $CRT_ARG
+          python3 build-skia.py ${{ matrix.platform }} -variant ${{ matrix.variant }} -config $CONFIG --shallow -branch ${{ env.SKIA_BRANCH }} $ARCH_ARG $TARGET_ARG $CRT_ARG $MIN_VERSION_ARGS
 
       - name: Validate Linux ARM64 output
         if: ${{ !inputs.test_mode && matrix.platform == 'linux' && matrix.arch == 'arm64' }}
@@ -422,7 +448,7 @@ jobs:
       - name: Publish built packages
         env:
           GH_TOKEN: ${{ github.token }}
-          SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m153' }}
+          SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m158' }}
           TAG_SUFFIX: ${{ inputs.test_mode && '-test' || '' }}
           TITLE_SUFFIX: ${{ inputs.test_mode && ' (Test)' || '' }}
           PRERELEASE: ${{ inputs.test_mode && '--prerelease' || '' }}
@@ -450,6 +476,7 @@ jobs:
             skia-build-linux-x64-gpu-release.zip \
             skia-build-linux-arm64-gpu-release.zip \
             skia-build-wasm-wasm32-gpu-release.zip \
+            skia-build-wasm-wasm32-graphite-release.zip \
             Skia.xcframework.zip
 
   publish-reviewed-arm64:

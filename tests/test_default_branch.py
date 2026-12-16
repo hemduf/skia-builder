@@ -12,12 +12,12 @@ SPEC.loader.exec_module(build_skia)
 
 
 class DefaultSkiaBranchTests(unittest.TestCase):
-    def test_cli_defaults_to_pinned_m153_branch(self):
+    def test_cli_defaults_to_pinned_m158_branch(self):
         builder = build_skia.SkiaBuildScript()
         with mock.patch.object(sys, "argv", ["build-skia.py", "linux"]):
             builder.parse_arguments()
 
-        self.assertEqual("chrome/m153", build_skia.DEFAULT_SKIA_BRANCH)
+        self.assertEqual("chrome/m158", build_skia.DEFAULT_SKIA_BRANCH)
         self.assertEqual(build_skia.DEFAULT_SKIA_BRANCH, builder.branch)
 
 
