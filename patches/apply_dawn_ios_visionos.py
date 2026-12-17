@@ -31,14 +31,16 @@ def apply_patches(skia_dir: Path):
     content = args_gni.read_text()
 
     if "dawn_target_platform" not in content:
+        # Anchor on the opening of the block: Skia keeps adding arguments at
+        # its end (M158 added dawn_use_agility_sdk after dawn_enable_vulkan).
         new_content = replace_once(args_gni, content,
-            '  dawn_enable_vulkan = is_linux || is_android\n}',
-            '''  dawn_enable_vulkan = is_linux || is_android
-
+            'declare_args() {\n',
+            '''declare_args() {
   # Target platform override for visionOS builds (which use target_os=ios as a workaround)
   # Set to "visionos" when building for visionOS, otherwise leave as empty string
   dawn_target_platform = ""
-}'''
+
+'''
         )
         args_gni.write_text(new_content)
         print("  Patched args.gni")
@@ -203,8 +205,10 @@ def get_ios_settings(target_cpu, is_simulator=False):
     sys.exit(1)
 
   ios_cfgs.append(f"-DCMAKE_OSX_SYSROOT={sdk_path}")
-  # Dawn uses C++ atomic wait/notify_all which requires iOS 14.0+
-  ios_cfgs.append("-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0")
+  # Dawn uses C++ atomic wait/notify_all which requires iOS 14.0+.
+  # build-skia.py exports SKIA_IOS_MIN_VERSION from its -ios-min-version flag.
+  min_version = os.environ.get("SKIA_IOS_MIN_VERSION", "14.0")
+  ios_cfgs.append(f"-DCMAKE_OSX_DEPLOYMENT_TARGET={min_version}")
 
   # Cross-compilation hints for pthreads (built-in on iOS)
   # CMake's FindThreads module can't run test programs when cross-compiling,
@@ -254,16 +258,18 @@ def get_visionos_settings(target_cpu, is_simulator=False):
     sys.exit(1)
 
   visionos_cfgs.append(f"-DCMAKE_OSX_SYSROOT={sdk_path}")
-  # visionOS minimum deployment target
-  visionos_cfgs.append("-DCMAKE_OSX_DEPLOYMENT_TARGET=1.0")
+  # visionOS minimum deployment target.
+  # build-skia.py exports SKIA_VISIONOS_MIN_VERSION from its -visionos-min-version flag.
+  min_version = os.environ.get("SKIA_VISIONOS_MIN_VERSION", "1.0")
+  visionos_cfgs.append(f"-DCMAKE_OSX_DEPLOYMENT_TARGET={min_version}")
   # Add target triple flags to ensure correct platform metadata in object files
   # This is critical - without it, object files get iOS platform metadata instead of visionOS
   # These replace the flags build_dawn.py passed earlier on the command line, so
   # repeat the ones it adds: -w suppresses warnings and -funwind-tables keeps the
   # -fno-exceptions Dawn frames unwindable for consumers that use exceptions.
-  visionos_cfgs.append(f"-DCMAKE_C_FLAGS=-w -funwind-tables -target arm64-apple-xros1.0{target_suffix}")
-  visionos_cfgs.append(f"-DCMAKE_CXX_FLAGS=-w -funwind-tables -target arm64-apple-xros1.0{target_suffix}")
-  visionos_cfgs.append(f"-DCMAKE_ASM_FLAGS=-target arm64-apple-xros1.0{target_suffix}")
+  visionos_cfgs.append(f"-DCMAKE_C_FLAGS=-w -funwind-tables -target arm64-apple-xros{min_version}{target_suffix}")
+  visionos_cfgs.append(f"-DCMAKE_CXX_FLAGS=-w -funwind-tables -target arm64-apple-xros{min_version}{target_suffix}")
+  visionos_cfgs.append(f"-DCMAKE_ASM_FLAGS=-target arm64-apple-xros{min_version}{target_suffix}")
 
   # Cross-compilation hints for pthreads (built-in on visionOS)
   visionos_cfgs.append("-DCMAKE_CROSSCOMPILING=YES")

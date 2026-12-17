@@ -30,8 +30,14 @@ class SelectTests(unittest.TestCase):
 
     def test_one_platform_selects_only_its_entries(self):
         selected = matrix.select(ENTRIES, "wasm")
-        self.assertEqual(platforms(selected), ["wasm"])
-        self.assertEqual(selected[0]["os"], "ubuntu-latest")
+        self.assertEqual(platforms(selected), ["wasm"] * 2)
+        self.assertEqual([entry["variant"] for entry in selected], ["gpu", "graphite"])
+        self.assertEqual({entry["os"] for entry in selected}, {"ubuntu-latest"})
+
+    def test_only_the_wasm_graphite_entry_is_experimental(self):
+        experimental = [entry for entry in ENTRIES if entry.get("experimental")]
+        self.assertEqual([(e["platform"], e["variant"]) for e in experimental],
+                         [("wasm", "graphite")])
 
     def test_several_platforms_keep_matrix_order(self):
         selected = matrix.select(ENTRIES, " linux , MAC")
@@ -84,9 +90,10 @@ class MainTests(unittest.TestCase):
         code, stdout, output = self.run_main("--platforms", "wasm")
         self.assertEqual(code, 0)
         self.assertIn("build wasm wasm32 Release on ubuntu-latest", stdout)
+        self.assertIn("build wasm wasm32 graphite Release on ubuntu-latest", stdout)
         name, _, value = output.strip().partition("=")
         self.assertEqual(name, "include")
-        self.assertEqual(platforms(json.loads(value)), ["wasm"])
+        self.assertEqual(platforms(json.loads(value)), ["wasm"] * 2)
 
     def test_unknown_platform_fails_without_output(self):
         code, stdout, output = self.run_main("--platforms", "android")

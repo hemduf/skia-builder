@@ -45,6 +45,8 @@ def select(entries, platforms):
 
 def describe(entry):
     parts = [entry["platform"], entry["arch"]]
+    if entry.get("variant", "gpu") != "gpu":
+        parts.append(entry["variant"])
     parts += [entry[key] for key in ("target", "config", "crt") if key in entry]
     return " ".join(parts) + f" on {entry['os']}"
 

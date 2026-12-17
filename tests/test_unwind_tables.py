@@ -83,6 +83,40 @@ class UnwindTablesGnArgsTests(unittest.TestCase):
         self.assertIn("-target", ios_cpu)
         self.assertIn(UNWIND, ios_cpu)
 
+    def test_mac_deployment_target_shares_the_single_assignment(self):
+        gn_args = self.generate("mac", "arm64")
+        self.assertEqual(["-target", "arm64-apple-macos11.0", UNWIND], self.extra_cflags(gn_args))
+        self.assertIn('extra_asmflags = [ "-target", "arm64-apple-macos11.0" ]', gn_args)
+
+    def test_min_version_overrides_reach_the_target_triples(self):
+        original = build_skia.SkiaBuildScript.__init__
+
+        def init(builder):
+            original(builder)
+            builder.mac_min_version = "12.0"
+            builder.ios_min_version = "15.0"
+            builder.visionos_min_version = "2.0"
+
+        with mock.patch.object(build_skia.SkiaBuildScript, "__init__", init):
+            self.assertIn("arm64-apple-macos12.0", self.extra_cflags(self.generate("mac", "arm64")))
+            self.assertIn("arm64-apple-ios15.0-simulator",
+                          self.extra_cflags(self.generate("ios", "arm64", target="simulator")))
+            self.assertIn("arm64-apple-xros2.0", self.extra_cflags(self.generate("visionos", "arm64")))
+            self.assertIn("-miphoneos-version-min=15.0",
+                          self.extra_cflags(self.generate("ios", "arm64", variant="cpu")))
+
+    def test_wasm_graphite_longjmp_flag_shares_the_single_assignment(self):
+        gn_args = self.generate("wasm", "wasm32", variant="graphite")
+        self.assertEqual(["-sSUPPORT_LONGJMP=wasm"], self.extra_cflags(gn_args))
+        self.assertIn("skia_emdawnwebgpu_dir = ", gn_args)
+        self.assertIn(f'skia_emsdk_dir = "{build_skia.EMSDK_DIR.as_posix()}"', gn_args)
+
+    def test_every_gn_argument_is_assigned_once_per_build(self):
+        # Repeats are allowed only where a later block overrides an earlier one
+        # on purpose (the wasm graphite variant); release args must not repeat.
+        names = re.findall(r"(?m)^\s*(\w+)\s*=", build_skia.RELEASE_GN_ARGS)
+        self.assertEqual(len(names), len(set(names)), names)
+
     def test_mac_target_cpu_is_terminated_before_following_arguments(self):
         gn_args = self.generate("mac", "arm64")
         self.assertRegex(gn_args, r'(?m)^target_cpu = "arm64"$')
