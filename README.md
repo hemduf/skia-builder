@@ -128,8 +128,9 @@ runner MSVC STL requires Clang 22 or newer; x64 CI keeps LLVM 20.1.0:
 py -3 build-skia.py win -archs arm64 -variant gpu -config Release -crt MD -branch chrome/m158
 ```
 
-The workflow builds ARM64 natively on `windows-11-arm` for both Debug/Release
-and MT/MD. It publishes `skia-build-win-arm64-gpu[-md]-{release,debug}.zip`;
+The same command also cross-compiles from an x64 machine that has the Visual
+Studio "MSVC ARM64 build tools". The workflow builds ARM64 natively on
+`windows-11-arm` for both Debug/Release and MT/MD. It publishes `skia-build-win-arm64-gpu[-md]-{release,debug}.zip`;
 MD libraries live in `build/win-gpu-md/lib/Release/arm64/` (or `Debug`), and
 MT libraries in `build/win-gpu/lib/<config>/arm64/`. Existing x64 paths and
 archive names remain unchanged. Use the same CRT and configuration in consumers.
