@@ -1183,6 +1183,18 @@ if (skia_use_angle) {
         if new_content != content:
             cmake_utils.write_text(new_content)
             colored_print(f"Dawn CMake CRT set to {runtime} (ABSL_MSVC_STATIC_RUNTIME={absl})", Colors.OKGREEN)
+        # Abseil takes the debug CRT from CMake's build type, which is Release for
+        # Dawn on Windows, whatever Skia's configuration.
+        absl_cmake = SKIA_SRC_DIR / "third_party" / "externals" / "abseil-cpp" / "CMakeLists.txt"
+        content = absl_cmake.read_text()
+        debug = "Debug" if self.config == "Debug" else "$<$<CONFIG:Debug>:Debug>"
+        new_content, count = re.subn(
+            r'(set\(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded)(?:\$<\$<CONFIG:Debug>:Debug>|Debug)((?:DLL)?"\))',
+            lambda m: m.group(1) + debug + m.group(2), content)
+        if count != 2:
+            raise RuntimeError(f"cannot set the CRT of Abseil: {absl_cmake} has changed")
+        if new_content != content:
+            absl_cmake.write_text(new_content)
 
     def patch_dawn_unwind_tables(self):
         """Give Dawn's CMake build the same unwind tables as the GN-built Skia code."""

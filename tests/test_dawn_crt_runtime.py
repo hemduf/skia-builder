@@ -17,6 +17,14 @@ CMAKE_UTILS = '''  win_cfgs.append("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded")
   win_cfgs.append("-DABSL_MSVC_STATIC_RUNTIME=ON")
 '''
 
+# The lines of the Abseil that Skia chrome/m158 pins.
+ABSEIL_CMAKE = '''if(ABSL_MSVC_STATIC_RUNTIME)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+else()
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+endif()
+'''
+
 
 class DawnCrtRuntimeTests(unittest.TestCase):
     def test_dawn_uses_the_crt_of_the_skia_libraries(self):
@@ -29,6 +37,9 @@ class DawnCrtRuntimeTests(unittest.TestCase):
             source = Path(tmp) / 'third_party' / 'dawn' / 'cmake_utils.py'
             source.parent.mkdir(parents=True)
             source.write_text(CMAKE_UTILS)
+            abseil = Path(tmp) / 'third_party' / 'externals' / 'abseil-cpp' / 'CMakeLists.txt'
+            abseil.parent.mkdir(parents=True)
+            abseil.write_text(ABSEIL_CMAKE)
             for before in runtimes:
                 for after, runtime in runtimes.items():
                     for crt, config in (before, after):
@@ -37,6 +48,10 @@ class DawnCrtRuntimeTests(unittest.TestCase):
                         builder.patch_dawn_crt_runtime()
                     with self.subTest(before=before, after=after):
                         self.assertIn(f'RUNTIME_LIBRARY=MultiThreaded{runtime[13:]}"', source.read_text())
+                        # Dawn's CMake build type is always Release on Windows.
+                        expected = (ABSEIL_CMAKE if after[1] == 'Release' else
+                                    ABSEIL_CMAKE.replace('$<$<CONFIG:Debug>:Debug>', 'Debug'))
+                        self.assertEqual(expected, abseil.read_text())
 
 
 if __name__ == '__main__':

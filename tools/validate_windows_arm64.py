@@ -30,6 +30,14 @@ def validate_gl_symbols(output):
             raise ValueError(f'Missing defined Ganesh/OpenGL symbol: {symbol}')
 
 
+def validate_runtime(output):
+    """The linker refuses objects that were built for different C runtimes."""
+    runtimes = set(re.findall(r'FAILIFMISMATCH:"?RuntimeLibrary=(\w+)', output, re.IGNORECASE))
+    if len(runtimes) != 1:
+        raise ValueError('Expected one C runtime, found: ' + (', '.join(sorted(runtimes)) or 'none'))
+    return runtimes.pop()
+
+
 def validate_package(directory):
     for name in REQUIRED_LIBRARIES:
         if not (directory / name).is_file():
@@ -40,6 +48,11 @@ def validate_package(directory):
                                 check=True, text=True, capture_output=True)
         validate_machine_headers(result.stdout)
         print(f'{archive.name}: ARM64 COFF members verified')
+    directives = ''.join(
+        subprocess.run(['llvm-readobj', '--coff-directives', str(directory / name)],
+                       check=True, text=True, capture_output=True).stdout
+        for name in REQUIRED_LIBRARIES)
+    print(f'C runtime of every library: {validate_runtime(directives)}')
     result = subprocess.run(
         ['llvm-nm', '--extern-only', '--defined-only', '--demangle', str(directory / 'skia.lib')],
         check=True, text=True, capture_output=True)
