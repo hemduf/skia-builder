@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,10 +49,40 @@ class DawnCrtRuntimeTests(unittest.TestCase):
                         builder.patch_dawn_crt_runtime()
                     with self.subTest(before=before, after=after):
                         self.assertIn(f'RUNTIME_LIBRARY=MultiThreaded{runtime[13:]}"', source.read_text())
-                        # Dawn's CMake build type is always Release on Windows.
+                        # Dawn's CMake build type is never Debug on Windows.
                         expected = (ABSEIL_CMAKE if after[1] == 'Release' else
                                     ABSEIL_CMAKE.replace('$<$<CONFIG:Debug>:Debug>', 'Debug'))
                         self.assertEqual(expected, abseil.read_text())
+
+    def test_another_abseil_commit_can_be_checked_out_after_the_edit(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp), \
+             mock.patch.object(build_skia, 'SKIA_SRC_DIR', Path(tmp)), \
+             contextlib.redirect_stdout(io.StringIO()):
+            abseil = Path(tmp) / 'third_party' / 'externals' / 'abseil-cpp'
+            abseil.mkdir(parents=True)
+
+            def git(*args):
+                return subprocess.run(['git', '-C', str(abseil), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+
+            git('init', '-q')
+            cmake = abseil / 'CMakeLists.txt'
+            commits = []
+            for content in (ABSEIL_CMAKE, '# newer\n' + ABSEIL_CMAKE):
+                cmake.write_text(content)
+                git('add', '.')
+                git('commit', '-qm', 'x')
+                commits.append(git('rev-parse', 'HEAD'))
+            cmake.write_text(content.replace('$<$<CONFIG:Debug>:Debug>', 'Debug'))
+
+            # What tools/git-sync-deps does for a dependency whose pin moved.
+            tools = Path(tmp) / 'tools'
+            tools.mkdir()
+            (tools / 'git-sync-deps').write_text(
+                'import subprocess\n'
+                f'subprocess.run(["git", "-C", {str(abseil)!r}, "checkout", "-q", {commits[0]!r}], check=True)\n')
+            build_skia.SkiaBuildScript().sync_deps()
+            self.assertEqual(ABSEIL_CMAKE, cmake.read_text())
 
 
 if __name__ == '__main__':

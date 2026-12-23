@@ -652,6 +652,11 @@ class SkiaBuildScript:
     def sync_deps(self):
         os.chdir(SKIA_SRC_DIR)
         colored_print("Syncing Deps...", Colors.OKBLUE)
+        # patch_dawn_crt_runtime() edits this file, and git-sync-deps cannot
+        # check out another Abseil commit over a modified file.
+        abseil = SKIA_SRC_DIR / "third_party" / "externals" / "abseil-cpp"
+        if (abseil / ".git").exists():
+            subprocess.run(["git", "-C", str(abseil), "checkout", "--", "CMakeLists.txt"], check=True)
         subprocess.run([sys.executable, "tools/git-sync-deps"], check=True)
 
     def variant_gn_args(self):
@@ -1183,8 +1188,8 @@ if (skia_use_angle) {
         if new_content != content:
             cmake_utils.write_text(new_content)
             colored_print(f"Dawn CMake CRT set to {runtime} (ABSL_MSVC_STATIC_RUNTIME={absl})", Colors.OKGREEN)
-        # Abseil takes the debug CRT from CMake's build type, which is Release for
-        # Dawn on Windows, whatever Skia's configuration.
+        # Abseil takes the debug CRT from CMake's build type, which is never Debug
+        # for Dawn on Windows, whatever Skia's configuration.
         absl_cmake = SKIA_SRC_DIR / "third_party" / "externals" / "abseil-cpp" / "CMakeLists.txt"
         content = absl_cmake.read_text()
         debug = "Debug" if self.config == "Debug" else "$<$<CONFIG:Debug>:Debug>"
