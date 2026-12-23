@@ -14,8 +14,8 @@
   {"os":"ubuntu-24.04-arm","platform":"linux","variant":"gpu","arch":"arm64"},
   {"os":"ubuntu-latest","platform":"wasm","variant":"gpu","arch":"wasm32","config":"Release"},
   {"os":"ubuntu-latest","platform":"wasm","variant":"graphite","arch":"wasm32","config":"Release","experimental":true},
-  {"os":"windows-11-arm","platform":"win","variant":"gpu","arch":"arm64","config":"Release","crt":"MT"},
-  {"os":"windows-11-arm","platform":"win","variant":"gpu","arch":"arm64","config":"Release","crt":"MD"},
-  {"os":"windows-11-arm","platform":"win","variant":"gpu","arch":"arm64","config":"Debug","crt":"MT"},
-  {"os":"windows-11-arm","platform":"win","variant":"gpu","arch":"arm64","config":"Debug","crt":"MD"}
+  {"os":"windows-2022","platform":"win","variant":"gpu","arch":"arm64","config":"Release","crt":"MT"},
+  {"os":"windows-2022","platform":"win","variant":"gpu","arch":"arm64","config":"Release","crt":"MD"},
+  {"os":"windows-2022","platform":"win","variant":"gpu","arch":"arm64","config":"Debug","crt":"MT"},
+  {"os":"windows-2022","platform":"win","variant":"gpu","arch":"arm64","config":"Debug","crt":"MD"}
 ]

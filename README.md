@@ -118,17 +118,19 @@ py -3 build-skia.py -config Release -branch chrome/m158 win
 
 ### Windows ARM64
 
-Build on a Windows ARM64 machine with Visual Studio C++ ARM64 tools,
-a Windows SDK, LLVM 22.1.0 and CMake 4.4.3 installed. The current GitHub ARM64
-runner MSVC STL requires Clang 22 or newer; x64 CI keeps LLVM 20.1.0:
+Build on an x64 machine that has the Visual Studio 2022 "MSVC ARM64 build
+tools", or on a Windows ARM64 machine, with a Windows SDK, LLVM and CMake 4.4.3
+installed. LLVM 20.1.0, which CI uses, goes with the STL of Visual Studio 2022.
+The STL of Visual Studio 2026 needs LLVM 23.1.6 or newer: an older Clang returns
+its `std::strong_ordering` in another way than MSVC, and a Debug archive then
+aborts in a program that MSVC compiled. CI checks this before each Windows build:
 
 ```bash
 py -3 build-skia.py win -archs arm64 -variant gpu -config Release -crt MD -branch chrome/m158
 ```
 
-The same command also cross-compiles from an x64 machine that has the Visual
-Studio "MSVC ARM64 build tools". The workflow builds ARM64 natively on
-`windows-11-arm` for both Debug/Release and MT/MD. It publishes `skia-build-win-arm64-gpu[-md]-{release,debug}.zip`;
+The workflow cross-compiles ARM64 on `windows-2022` for both Debug/Release and
+MT/MD. It publishes `skia-build-win-arm64-gpu[-md]-{release,debug}.zip`;
 MD libraries live in `build/win-gpu-md/lib/Release/arm64/` (or `Debug`), and
 MT libraries in `build/win-gpu/lib/<config>/arm64/`. Existing x64 paths and
 archive names remain unchanged. Use the same CRT and configuration in consumers.
