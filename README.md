@@ -55,6 +55,8 @@ ulimit -n 2048
 
 in order to increase the number of files that can be opened at once.
 
+Note: in macOS GPU builds the `wgpu*` functions of `libdawn_combined.a` call Dawn directly. There is no process-wide function table to install, so do not call `dawnProcSetProcs()`: it is not in the macOS library. The other platforms still need that call before the first WebGPU function.
+
 Note: macOS builds target macOS 11+ (Big Sur) by default, applied via `-target` compiler flags and `MACOSX_DEPLOYMENT_TARGET` so that both the Skia libraries and the Dawn CMake sub-build are pinned. The minimum deployment targets are configurable with `-mac-min-version`, `-ios-min-version` and `-visionos-min-version` (e.g. `python3 build-skia.py mac -mac-min-version 12.0`).
 
 ### Build for macOS universal (arm64 & x86_64 intel)

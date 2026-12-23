@@ -34,7 +34,9 @@
 #endif
 
 // Dawn native includes (must come AFTER X11 macro cleanup)
+#if !defined(__APPLE__)
 #include "dawn/dawn_proc.h"
+#endif
 #include "dawn/native/DawnNative.h"
 #include "dawn/webgpu_cpp.h"
 
@@ -282,8 +284,11 @@ wgpu::Surface createSurface(GLFWwindow* window) {
 bool initDawn() {
     printf("Initializing Dawn native...\n");
 
-    // Set up Dawn proc table
+#if !defined(__APPLE__)
+    // Set up Dawn proc table. The macOS package has direct wgpu* entry points
+    // and no table.
     dawnProcSetProcs(&dawn::native::GetProcs());
+#endif
 
     // Create Dawn instance with TimedWaitAny feature for proper synchronization
     wgpu::InstanceDescriptor instanceDesc = {};

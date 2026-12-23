@@ -78,6 +78,7 @@ build/
 
 **Key configuration:**
 - `UNWIND_TABLES_CFLAG` (`-funwind-tables`) is added once to `extra_cflags` for mac, iOS, visionOS and Linux, and to Dawn's CMake flags (`patch_dawn_unwind_tables()`). Skia and Dawn build C++ with `-fno-exceptions`; without unwind tables their copies of shared inline instantiations (for example `std::string` members) can win at link time and make consumer exceptions terminate. Keep every `extra_cflags` contribution in the single list emitted by `generate_gn_args()`
+- macOS GPU builds take Dawn's `webgpu_dawn` target (`DAWN_BUILD_MONOLITHIC_LIBRARY=STATIC`) instead of `dawn_proc` + `dawn_native` (`patch_dawn_direct_entry_points()`): each `wgpu*` function calls Dawn native directly, and `libdawn_combined.a` has no process-wide function table and no `dawnProcSetProcs`. `verify_dawn_direct_entry_points()` fails the build when the table is back. Other platforms still use the table
 - `USE_LIBGRAPHEME` constant (line 81) toggles between libgrapheme and ICU for Unicode
 - `MAC_MIN_VERSION` / `IOS_MIN_VERSION` / `VISIONOS_MIN_VERSION` are the default deployment targets, overridable with `-mac-min-version` etc. They are applied to the GN build via `-target` flags and to Dawn's CMake sub-build via `MACOSX_DEPLOYMENT_TARGET` / `SKIA_IOS_MIN_VERSION` / `SKIA_VISIONOS_MIN_VERSION` env vars (the latter two read by code that `patches/apply_dawn_ios_visionos.py` injects) — Dawn otherwise inherits the build host's OS as its minimum (gh issue #13)
 - `EXCLUDE_DEPS` lists Skia dependencies to skip during sync
