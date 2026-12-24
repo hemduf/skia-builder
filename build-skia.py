@@ -708,6 +708,11 @@ class SkiaBuildScript:
     def sync_deps(self):
         os.chdir(SKIA_SRC_DIR)
         colored_print("Syncing Deps...", Colors.OKBLUE)
+        # patch_dawn_crt_runtime() edits this file, and git-sync-deps cannot
+        # check out another Abseil commit over a modified file.
+        abseil = SKIA_SRC_DIR / "third_party" / "externals" / "abseil-cpp"
+        if (abseil / ".git").exists():
+            subprocess.run(["git", "-C", str(abseil), "checkout", "--", "CMakeLists.txt"], check=True)
         subprocess.run([sys.executable, "tools/git-sync-deps"], check=True)
 
     def variant_gn_args(self):
@@ -1219,25 +1224,40 @@ if (skia_use_angle) {
     def patch_dawn_crt_runtime(self):
         """Set Dawn's CMake CRT flags to match -crt.
 
-        Skia hardcodes /MT (MultiThreaded) for Dawn's CMake build. The rewrite is
-        deterministic in both directions because the Skia checkout is shared
-        between MT and MD builds."""
+        Skia hardcodes /MT (MultiThreaded) for Dawn's CMake build. Debug builds
+        need the debug CRT like the rest of Skia, or the linker refuses the mix
+        (RuntimeLibrary and _ITERATOR_DEBUG_LEVEL). The rewrite is deterministic
+        in every direction because the Skia checkout is shared between MT/MD
+        and Release/Debug builds."""
         if self.platform != "win" or self.variant != "gpu":
             return
         cmake_utils = SKIA_SRC_DIR / "third_party" / "dawn" / "cmake_utils.py"
         if not cmake_utils.exists():
             colored_print(f"Warning: {cmake_utils} not found; cannot set Dawn CRT", Colors.WARNING)
             return
-        runtime = "MultiThreadedDLL" if self.crt == "MD" else "MultiThreaded"
+        runtime = "MultiThreaded" + ("Debug" if self.config == "Debug" else "") + \
+                  ("DLL" if self.crt == "MD" else "")
         absl = "OFF" if self.crt == "MD" else "ON"
         content = cmake_utils.read_text()
-        new_content = re.sub(r'-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded(?:DLL)?',
+        new_content = re.sub(r'-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded(?:Debug)?(?:DLL)?',
                              f'-DCMAKE_MSVC_RUNTIME_LIBRARY={runtime}', content)
         new_content = re.sub(r'-DABSL_MSVC_STATIC_RUNTIME=(?:ON|OFF)',
                              f'-DABSL_MSVC_STATIC_RUNTIME={absl}', new_content)
         if new_content != content:
             cmake_utils.write_text(new_content)
             colored_print(f"Dawn CMake CRT set to {runtime} (ABSL_MSVC_STATIC_RUNTIME={absl})", Colors.OKGREEN)
+        # Abseil takes the debug CRT from CMake's build type, which is never Debug
+        # for Dawn on Windows, whatever Skia's configuration.
+        absl_cmake = SKIA_SRC_DIR / "third_party" / "externals" / "abseil-cpp" / "CMakeLists.txt"
+        content = absl_cmake.read_text()
+        debug = "Debug" if self.config == "Debug" else "$<$<CONFIG:Debug>:Debug>"
+        new_content, count = re.subn(
+            r'(set\(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded)(?:\$<\$<CONFIG:Debug>:Debug>|Debug)((?:DLL)?"\))',
+            lambda m: m.group(1) + debug + m.group(2), content)
+        if count != 2:
+            raise RuntimeError(f"cannot set the CRT of Abseil: {absl_cmake} has changed")
+        if new_content != content:
+            absl_cmake.write_text(new_content)
 
     def patch_dawn_unwind_tables(self):
         """Give Dawn's CMake build the same unwind tables as the GN-built Skia code."""
