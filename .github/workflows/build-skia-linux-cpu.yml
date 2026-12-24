@@ -37,11 +37,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # x64 runs in an ubuntu:22.04 container, so that its libraries need
+          # nothing newer than glibc 2.35 and the C++ library of GCC 12. The
+          # runner's directories are mounted under /host to free disk space.
           - os: ubuntu-latest
             arch: x64
+            container:
+              image: ubuntu:22.04
+              volumes:
+                - /usr/share/dotnet:/host/usr/share/dotnet
+                - /usr/local/lib/android:/host/usr/local/lib/android
+                - /opt/ghc:/host/opt/ghc
           - os: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     steps:
       - name: Check architecture selection
         id: check
@@ -54,6 +64,17 @@ jobs:
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Prepare the Ubuntu container
+        if: steps.check.outputs.should_build == 'true' && matrix.container
+        run: |
+          # sudo keeps the runner's commands working; apt must not prompt
+          # through it, since sudo drops DEBIAN_FRONTEND.
+          echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            sudo git ca-certificates curl xz-utils zstd zip unzip file pkg-config binutils \
+            python3 python3-pip python-is-python3 libstdc++-12-dev
+
       - name: Checkout repository
         if: steps.check.outputs.should_build == 'true'
         uses: actions/checkout@v6
@@ -61,8 +82,14 @@ jobs:
       - name: Free disk space
         if: steps.check.outputs.should_build == 'true'
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo docker image prune --all --force
+          if [ -n "${{ matrix.container.image }}" ]; then
+            # Its Docker images cannot be reached from the container.
+            rm -rf /host/usr/share/dotnet/* /host/usr/local/lib/android/* /host/opt/ghc/* "$RUNNER_TOOL_CACHE/CodeQL"
+          else
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+            sudo docker image prune --all --force
+          fi
+          df -h .
 
       - name: Install Linux build dependencies
         if: steps.check.outputs.should_build == 'true'
@@ -79,7 +106,8 @@ jobs:
             libwayland-dev
 
       - name: Set up Python
-        if: steps.check.outputs.should_build == 'true'
+        # A container uses its own Python (3.10 on Ubuntu 22.04).
+        if: steps.check.outputs.should_build == 'true' && !matrix.container
         uses: actions/setup-python@v6
         with:
           python-version: '3.x'
@@ -97,6 +125,16 @@ jobs:
           version: '20.1.0'
           env: true
 
+      - name: Check the C library and C++ headers of the container
+        if: steps.check.outputs.should_build == 'true' && matrix.container
+        run: |
+          ldd --version | head -n 1
+          clang++ --version
+          # Clang takes the newest GCC installation it finds: it must be GCC 12
+          # (libstdc++-12-dev), the C++ library consumers link.
+          clang++ -v -fsyntax-only -x c++ /dev/null 2>&1 | tee /tmp/clang-gcc.txt
+          grep -Eq '^Selected GCC installation: /usr/lib/gcc/x86_64-linux-gnu/12$' /tmp/clang-gcc.txt
+
       - name: Set Git default branch
         if: steps.check.outputs.should_build == 'true'
         run: git config --global init.defaultBranch main
@@ -108,7 +146,7 @@ jobs:
           path: |
             build/tmp/depot_tools
             build/src/skia
-          key: linux-${{ matrix.arch }}-cpu-depot-tools-skia-${{ inputs.skia_branch || 'chrome/m153' }}-${{ hashFiles('build-skia.py', 'build-skia-cpu.py') }}
+          key: linux-${{ matrix.arch }}${{ matrix.container && '-ubuntu-22.04' || '' }}-cpu-depot-tools-skia-${{ inputs.skia_branch || 'chrome/m153' }}-${{ hashFiles('build-skia.py', 'build-skia-cpu.py') }}
 
       - name: Build CPU-only Skia
         if: steps.check.outputs.should_build == 'true'
@@ -172,6 +210,15 @@ jobs:
           else
             grep -Eq 'Machine:.*(Advanced Micro Devices X86-64|x86-64)' /tmp/skia-cpu-readelf.txt
           fi
+
+      - name: Check the symbols the x64 libraries need
+        # Fails when a library needs a symbol newer than glibc 2.35 or the C++
+        # library of GCC 12. skjson is Skia's JSON reader, which skottie uses
+        # and the package does not ship yet.
+        if: steps.check.outputs.should_build == 'true' && matrix.arch == 'x64'
+        run: |
+          python3 tools/check_linux_symbols.py build/linux-cpu/lib/Release/x64 \
+            --allow-undefined '_ZN6skjson*' --allow-undefined '_ZNK6skjson*'
 
       - name: Package CPU build
         if: steps.check.outputs.should_build == 'true'
