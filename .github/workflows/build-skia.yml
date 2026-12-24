@@ -105,6 +105,11 @@ jobs:
           # through it, since sudo drops DEBIAN_FRONTEND.
           echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections
           apt-get update
+          # Ubuntu 22.04's git 2.34 cannot shallow-clone some of Skia's
+          # googlesource dependencies (libavif, vello, ...): "remote transport
+          # reported error". Take git from the git-core PPA, as the runner does.
+          apt-get install -y --no-install-recommends software-properties-common gpg-agent
+          add-apt-repository -y ppa:git-core/ppa
           apt-get install -y --no-install-recommends \
             sudo git ca-certificates curl xz-utils zstd zip unzip file pkg-config binutils \
             python3 python3-pip python-is-python3 libstdc++-12-dev
