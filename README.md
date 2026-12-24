@@ -108,6 +108,26 @@ build/linux-gpu/lib/Release/arm64/
 
 CI also builds this target natively on GitHub's ARM64 Linux runner and publishes `skia-build-linux-arm64-gpu-release.zip` with full releases.
 
+### Minimum system of the Linux packages
+
+A static library links only on a system whose C and C++ libraries have every function it calls. Each Linux package therefore needs at least the system it was built on:
+
+| Package | Built in | Minimum C library | Minimum C++ library |
+|---------|----------|-------------------|---------------------|
+| `skia-build-linux-x64-gpu-release.zip`, `skia-build-linux-x64-cpu-release.zip` | `ubuntu:22.04` container, with the C++ headers of GCC 12 (`libstdc++-12-dev`) | glibc 2.35 (Ubuntu 22.04, Yocto kirkstone) | libstdc++ of GCC 12 (`GLIBCXX_3.4.30`, `CXXABI_1.3.13`) |
+| `skia-build-linux-arm64-gpu-release.zip`, `skia-build-linux-arm64-cpu-release.zip` | `ubuntu-24.04-arm` runner | glibc 2.39 (Ubuntu 24.04) | not checked: the newest GCC of the runner |
+
+Newer systems link the x64 packages too. Before packaging, CI runs `tools/check_linux_symbols.py` on the x64 libraries: it fails when one of them needs a symbol that glibc 2.35 or the C++ library of GCC 12 does not have (for example `__isoc23_strtol` of glibc 2.38). It needs `nm` or `llvm-nm`:
+
+```bash
+python3 tools/check_linux_symbols.py build/linux-gpu/lib/Release/x64 \
+  --allow-undefined '_ZN6skjson*' --allow-undefined '_ZNK6skjson*'
+```
+
+Run it on the oldest system the package must support (it uses that system's libraries as the reference); on a newer one it still reports the symbols whose version is newer than the limits (`--max-version GLIBC=2.35` and so on). The packages do not ship Skia's JSON reader (`skjson`), which skottie calls; hence the two `--allow-undefined` patterns.
+
+To build an x64 package with the same minimum yourself, run the build in Ubuntu 22.04 with `libstdc++-12-dev` installed: Clang takes the C++ headers of the newest GCC it finds.
+
 ## Building on Windows 
 
 On Windows, you need to install LLVM in order to compile Skia with clang, as recommened by the authors. Skia M153's Dawn build uses C++20 modules with `clang-cl`, which is supported by the repository's pinned CMake 4.4.3 toolchain.
@@ -191,7 +211,7 @@ Windows x64/Win32 GPU builds enable ANGLE (`skia_use_angle=true`). The Windows p
 
 The repository includes a GitHub Actions workflow (`.github/workflows/build-skia.yml`) that builds all platforms in parallel and creates releases tagged with the Skia branch name.
 
-Linux is built for both x64 and ARM64; the ARM64 job runs natively on `ubuntu-24.04-arm` and is suitable for Raspberry Pi OS 64-bit / generic AArch64 Linux targets.
+Linux is built for both x64 and ARM64; the x64 job runs in an `ubuntu:22.04` container on `ubuntu-latest`, so that its package links with glibc 2.35 (see [Minimum system of the Linux packages](#minimum-system-of-the-linux-packages)), and the ARM64 job runs natively on `ubuntu-24.04-arm` and is suitable for Raspberry Pi OS 64-bit / generic AArch64 Linux targets.
 
 ### Workflow Inputs
 

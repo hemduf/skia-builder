@@ -48,7 +48,10 @@ def describe(entry):
     if entry.get("variant", "gpu") != "gpu":
         parts.append(entry["variant"])
     parts += [entry[key] for key in ("target", "config", "crt") if key in entry]
-    return " ".join(parts) + f" on {entry['os']}"
+    where = f" on {entry['os']}"
+    if "container" in entry:
+        where += f" in {entry['container']['image']}"
+    return " ".join(parts) + where
 
 
 def main(argv=None):

@@ -88,20 +88,49 @@ jobs:
         # Entries live in .github/build-skia-matrix.json.
         include: ${{ fromJSON(needs.plan.outputs.include) }}
     runs-on: ${{ matrix.os }}
+    # The Linux x64 entry runs in an ubuntu:22.04 container, so that its
+    # libraries need nothing newer than glibc 2.35 and the C++ library of
+    # GCC 12. Entries without a container run on the runner itself.
+    container: ${{ matrix.container }}
     continue-on-error: ${{ matrix.experimental == true }}
     env:
       SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m158' }}
     outputs:
       skia_branch: ${{ steps.skia_branch.outputs.skia_branch }}
     steps:
+      - name: Prepare the Ubuntu container
+        if: ${{ matrix.container }}
+        run: |
+          # sudo keeps the runner's commands working; apt must not prompt
+          # through it, since sudo drops DEBIAN_FRONTEND.
+          echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections
+          apt-get update
+          # Ubuntu 22.04's git 2.34 cannot shallow-clone some of Skia's
+          # googlesource dependencies (libavif, vello, ...): "remote transport
+          # reported error". Take git from the git-core PPA, as the runner does.
+          apt-get install -y --no-install-recommends software-properties-common gpg-agent
+          add-apt-repository -y ppa:git-core/ppa
+          apt-get install -y --no-install-recommends \
+            sudo git ca-certificates curl xz-utils zstd zip unzip file pkg-config binutils \
+            python3 python3-pip python-is-python3 libstdc++-12-dev
+          # Ubuntu 22.04's Ninja is 1.10; the runner's is 1.11 or newer.
+          python3 -m pip install --disable-pip-version-check "ninja==1.11.1.1"
+
       - name: Checkout repository
         uses: actions/checkout@v6
 
       - name: Free disk space (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo docker image prune --all --force
+          if [ -n "${{ matrix.container.image }}" ]; then
+            # The runner's directories are mounted under /host (see the
+            # matrix); its Docker images cannot be reached from here.
+            rm -rf /host/usr/share/dotnet/* /host/usr/local/lib/android/* /host/opt/ghc/* "$RUNNER_TOOL_CACHE/CodeQL"
+          else
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+            sudo docker image prune --all --force
+          fi
+          df -h .
 
       - name: Install Linux build dependencies
         if: matrix.platform == 'linux'
@@ -135,6 +164,8 @@ jobs:
           ninja --version
 
       - name: Set up Python
+        # A container uses its own Python (3.10 on Ubuntu 22.04).
+        if: ${{ !matrix.container }}
         uses: actions/setup-python@v6
         with:
           python-version: '3.x'
@@ -153,6 +184,16 @@ jobs:
         with:
           version: "20.1.0"
           env: true
+
+      - name: Check the C library and C++ headers of the Linux container
+        if: ${{ matrix.container }}
+        run: |
+          ldd --version | head -n 1
+          clang++ --version
+          # Clang takes the newest GCC installation it finds: it must be GCC 12
+          # (libstdc++-12-dev), the C++ library consumers link.
+          clang++ -v -fsyntax-only -x c++ /dev/null 2>&1 | tee /tmp/clang-gcc.txt
+          grep -Eq '^Selected GCC installation: /usr/lib/gcc/x86_64-linux-gnu/12$' /tmp/clang-gcc.txt
 
       - name: Check that Clang and MSVC agree on the STL's ordering types
         if: runner.os == 'Windows'
@@ -177,6 +218,10 @@ jobs:
         run: |
           # Replace commas with dashes for cache key (commas not allowed)
           ARCH_SAFE=$(echo "${{ matrix.arch || 'default' }}" | tr ',' '-')
+          # A container build must not reuse the runner's depot_tools.
+          if [ -n "${{ matrix.container.image }}" ]; then
+            ARCH_SAFE="${ARCH_SAFE}-$(echo "${{ matrix.container.image }}" | tr ':/' '--')"
+          fi
           echo "arch=${ARCH_SAFE}" >> "$GITHUB_OUTPUT"
 
       - name: Cache depot_tools and Skia source
@@ -220,6 +265,16 @@ jobs:
           fi
           CONFIG="${{ matrix.config || 'Release' }}"
           python3 build-skia.py ${{ matrix.platform }} -variant ${{ matrix.variant }} -config $CONFIG --shallow -branch ${{ env.SKIA_BRANCH }} $ARCH_ARG $TARGET_ARG $CRT_ARG $MIN_VERSION_ARGS
+
+      - name: Check the symbols the Linux x64 libraries need
+        # Fails when a library needs a symbol newer than glibc 2.35 or the C++
+        # library of GCC 12 (for example __isoc23_strtol from glibc 2.38).
+        # skjson is Skia's JSON reader, which skottie uses and the package does
+        # not ship yet.
+        if: ${{ !inputs.test_mode && matrix.platform == 'linux' && matrix.arch == 'x64' }}
+        run: |
+          python3 tools/check_linux_symbols.py "build/linux-${{ matrix.variant }}/lib/${{ matrix.config || 'Release' }}/x64" \
+            --allow-undefined '_ZN6skjson*' --allow-undefined '_ZNK6skjson*'
 
       - name: Validate Linux ARM64 output
         if: ${{ !inputs.test_mode && matrix.platform == 'linux' && matrix.arch == 'arm64' }}
