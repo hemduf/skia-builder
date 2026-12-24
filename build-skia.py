@@ -120,6 +120,62 @@ def add_dawn_unwind_tables(content):
         raise RuntimeError("expected exactly one Dawn cxx_flags anchor in build_dawn.py")
     return content.replace(DAWN_CXX_FLAGS_ANCHOR, DAWN_CXX_FLAGS_ANCHOR + DAWN_UNWIND_TABLES_LINE, 1)
 
+
+# Skia builds Dawn's dawn_proc library, where every wgpu* function reads one
+# process-wide, replaceable table of function pointers. The application must
+# fill it with dawnProcSetProcs() before the first call, and two independent
+# users of WebGPU in one image share it. Dawn's own monolithic library defines
+# the same wgpu* functions as direct calls into dawn_native instead. Build that
+# one for macOS, so the package has no table to install or to share.
+DAWN_BUILD_TARGETS_ANCHOR = '  build_targets = ["webgpu_headers_gen", "dawn_proc", "dawn_native"]\n'
+DAWN_DIRECT_TARGETS = (
+    '  # skia-builder: direct wgpu* entry points on macOS, no function table\n'
+    '  dawn_direct = target_os == "Darwin"\n'
+    '  if dawn_direct:\n'
+    '    build_targets = ["webgpu_headers_gen", "webgpu_dawn"]\n'
+)
+DAWN_MONOLITHIC_ANCHOR = '      "-DDAWN_BUILD_MONOLITHIC_LIBRARY=OFF",\n'
+DAWN_MONOLITHIC_LINE = (
+    '      f"-DDAWN_BUILD_MONOLITHIC_LIBRARY={\'STATIC\' if dawn_direct else \'OFF\'}",\n'
+)
+
+
+def use_direct_dawn_entry_points(content):
+    """Return build_dawn.py content that builds Dawn without its function table on macOS."""
+    if DAWN_DIRECT_TARGETS in content and DAWN_MONOLITHIC_LINE in content:
+        return content
+    for anchor in (DAWN_BUILD_TARGETS_ANCHOR, DAWN_MONOLITHIC_ANCHOR):
+        if content.count(anchor) != 1:
+            raise RuntimeError(
+                f"expected exactly one {anchor.strip()!r} in build_dawn.py for direct Dawn entry points"
+            )
+    content = content.replace(
+        DAWN_BUILD_TARGETS_ANCHOR, DAWN_BUILD_TARGETS_ANCHOR + DAWN_DIRECT_TARGETS, 1
+    )
+    return content.replace(DAWN_MONOLITHIC_ANCHOR, DAWN_MONOLITHIC_LINE, 1)
+
+
+# Symbols that only the table-based libraries (dawn_proc, dawn_thread_dispatch_proc) define.
+DAWN_TABLE_SYMBOLS = (
+    "_dawnProcSetProcs",
+    "_dawnProcSetPerThreadProcs",
+    "_dawnThreadDispatchProcTable",
+)
+DAWN_REQUIRED_SYMBOL = "_wgpuCreateInstance"
+
+
+def check_direct_dawn_entry_points(symbols):
+    """Raise when a Dawn archive uses the function table or lacks the wgpu* functions.
+
+    `symbols` holds the names of the external symbols one architecture defines.
+    """
+    table = sorted(set(DAWN_TABLE_SYMBOLS) & set(symbols))
+    if table:
+        raise RuntimeError(f"Dawn is built with its replaceable function table: {', '.join(table)}")
+    count = list(symbols).count(DAWN_REQUIRED_SYMBOL)
+    if count != 1:
+        raise RuntimeError(f"expected one definition of {DAWN_REQUIRED_SYMBOL}, found {count}")
+
 # Unicode backend configuration
 USE_LIBGRAPHEME = False  # Set to True to use libgrapheme instead of ICU
 
@@ -901,6 +957,8 @@ class SkiaBuildScript:
                 if src_file.exists():
                     shutil.copy2(str(src_file), str(dest_file))
                     colored_print(f"Copied {lib} (Dawn) to {dest_dir}", Colors.OKGREEN)
+                    if self.platform == "mac":
+                        self.verify_dawn_direct_entry_points(arch, dest_file)
                     # Strip arm64e if requested (iOS/visionOS only)
                     if self.strip_arm64e and self.platform in ["ios", "visionos"]:
                         self.strip_arm64e_from_library(dest_file)
@@ -1191,6 +1249,26 @@ if (skia_use_angle) {
         if new_content != content:
             build_dawn.write_text(new_content)
             colored_print(f"Dawn CMake flags now include {UNWIND_TABLES_CFLAG}", Colors.OKGREEN)
+
+    def patch_dawn_direct_entry_points(self):
+        """Build Dawn with direct wgpu* functions instead of its function table (macOS)."""
+        if self.variant != "gpu" or self.platform != "mac":
+            return
+        build_dawn = SKIA_SRC_DIR / "third_party" / "dawn" / "build_dawn.py"
+        content = build_dawn.read_text()
+        new_content = use_direct_dawn_entry_points(content)
+        if new_content != content:
+            build_dawn.write_text(new_content)
+            colored_print("Dawn uses direct wgpu* entry points on macOS", Colors.OKGREEN)
+
+    def verify_dawn_direct_entry_points(self, arch, library):
+        """Fail the build when the Dawn function table is back in a macOS package."""
+        result = subprocess.run(
+            ["nm", "-gUj", "-arch", arch, str(library)],
+            check=True, capture_output=True, text=True,
+        )
+        check_direct_dawn_entry_points(result.stdout.split())
+        colored_print(f"{library.name} ({arch}) has direct wgpu* entry points", Colors.OKGREEN)
 
     def patch_dawn_disable_cxx_modules(self):
         """Disable Dawn's C++20 module target (dawncpp_module) on Windows.
@@ -1744,6 +1822,7 @@ if (skia_use_angle) {
             self.build_emdawnwebgpu_package()
         self.patch_dawn_crt_runtime()
         self.patch_dawn_unwind_tables()
+        self.patch_dawn_direct_entry_points()
         self.patch_dawn_disable_cxx_modules()
         self.patch_dawn_windows_arm64_target()
         self.patch_angle_build_gn()
