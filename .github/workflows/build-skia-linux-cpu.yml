@@ -218,12 +218,14 @@ jobs:
 
       - name: Check the symbols the x64 libraries need
         # Fails when a library needs a symbol newer than glibc 2.35 or the C++
-        # library of GCC 12. skjson is Skia's JSON reader, which skottie uses
-        # and the package does not ship yet.
+        # library of GCC 12.
         if: steps.check.outputs.should_build == 'true' && matrix.arch == 'x64'
         run: |
-          python3 tools/check_linux_symbols.py build/linux-cpu/lib/Release/x64 \
-            --allow-undefined '_ZN6skjson*' --allow-undefined '_ZNK6skjson*'
+          python3 tools/check_linux_symbols.py build/linux-cpu/lib/Release/x64
+
+      - name: Check that a Skottie program links
+        if: steps.check.outputs.should_build == 'true'
+        run: python3 tools/check_skottie_link.py linux build/linux-cpu/lib --include build/include
 
       - name: Package CPU build
         if: steps.check.outputs.should_build == 'true'
