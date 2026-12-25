@@ -5,6 +5,7 @@ Skottie calls Skia's JSON reader, which Skia builds as a library of its own
 (jsonreader). A package without it looks complete until a consumer links
 Skottie. This check makes that failure happen in CI instead:
 
+- on every platform, the package must hold the header of the reader;
 - on every platform, the reader must define skjson::DOM::DOM and every skjson
   symbol that skottie leaves undefined, for each architecture;
 - for an architecture that this machine can run, tests/skottie_link/main.cpp is
@@ -27,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_linux_symbols import parse_nm  # noqa: E402
 
 PROGRAM = REPO_ROOT / "tests" / "skottie_link" / "main.cpp"
+HEADER = Path("modules", "jsonreader", "SkJSONReader.h")
 EMSDK = REPO_ROOT / "build" / "tmp" / "emsdk"
 PLATFORMS = ("mac", "ios", "visionos", "win", "linux", "wasm")
 # skottie first, then what it calls: static libraries are read in order.
@@ -69,7 +71,9 @@ def output(command):
 def find_nm():
     path = shutil.which("llvm-nm") or shutil.which("nm")
     if sys.platform == "darwin":
-        path = output(["xcrun", "--find", "llvm-nm"]).strip()
+        found = subprocess.run(["xcrun", "--find", "llvm-nm"], capture_output=True, text=True,
+                               timeout=BUILD_TIMEOUT)
+        path = found.stdout.strip() if found.returncode == 0 else path
     if not path:
         raise SystemExit("error: neither llvm-nm nor nm is on PATH")
     return path
@@ -139,6 +143,9 @@ def check(platform, root, include, crt="MT"):
         return 1
     nm = find_nm()
     failures = 0
+    if not (include / HEADER).is_file():
+        print(f"FAIL {include}: no {HEADER.as_posix()}")
+        failures += 1
     for directory in directories:
         skottie = directory / library_name(platform, "skottie")
         reader = directory / library_name(platform, "jsonreader")
@@ -148,7 +155,10 @@ def check(platform, root, include, crt="MT"):
             continue
         for arch in library_archs(platform, skottie):
             name = f"{directory} {arch or ''}".strip()
-            problems = reader_problems(symbols(nm, skottie, arch), symbols(nm, reader, arch))
+            try:
+                problems = reader_problems(symbols(nm, skottie, arch), symbols(nm, reader, arch))
+            except subprocess.CalledProcessError as error:
+                problems = [f"{error}\n{error.stderr}"]
             for problem in problems:
                 print(f"FAIL {name}: {problem}")
             failures += len(problems)

@@ -90,20 +90,28 @@ class CommandTests(unittest.TestCase):
 class CheckTests(unittest.TestCase):
     """The whole check, with stand-ins for the symbol tool and the compiler."""
 
-    def run_check(self, files, symbols, runs=True):
+    def run_check(self, files, symbols, runs=True, header=True):
         with tempfile.TemporaryDirectory() as temporary:
             libraries = Path(temporary, "Release", "x64")
             libraries.mkdir(parents=True)
             for name in files:
                 (libraries / name).touch()
+            include = Path(temporary, "include")
+            if header:
+                (include / check.HEADER).parent.mkdir(parents=True)
+                (include / check.HEADER).touch()
+            def read_symbols(nm, library, arch):
+                if isinstance(symbols, Exception):
+                    raise symbols
+                return symbols[library.name]
             out = StringIO()
             with mock.patch.object(check, "find_nm", return_value="nm"), \
-                    mock.patch.object(check, "symbols", side_effect=lambda nm, lib, arch: symbols[lib.name]), \
+                    mock.patch.object(check, "symbols", side_effect=read_symbols), \
                     mock.patch.object(check, "can_run", return_value=runs), \
                     mock.patch.object(check, "run") as run, \
                     redirect_stdout(out), redirect_stderr(out):
                 run.side_effect = self.run_effect
-                failures = check.check("linux", Path(temporary), Path("include"))
+                failures = check.check("linux", Path(temporary), include)
             return failures, out.getvalue(), run.call_count
 
     run_effect = None
@@ -126,6 +134,24 @@ class CheckTests(unittest.TestCase):
 
     def test_a_package_without_skottie_fails(self):
         self.assertEqual(self.run_check(["libskia.a"], self.COMPLETE)[0], 1)
+
+    def test_a_package_without_the_header_of_the_reader_fails(self):
+        failures, out, _ = self.run_check(self.COMPLETE, self.COMPLETE, header=False)
+        self.assertEqual(failures, 1, out)
+        self.assertIn("no modules/jsonreader/SkJSONReader.h", out)
+
+    def test_a_symbol_tool_that_fails_says_why(self):
+        error = check.subprocess.CalledProcessError(1, "nm", stderr="no such architecture")
+        failures, out, runs = self.run_check(self.COMPLETE, error)
+        self.assertEqual((failures, runs), (1, 0), out)
+        self.assertIn("no such architecture", out)
+
+    def test_xcode_without_llvm_nm_leaves_the_tool_on_path(self):
+        missing = check.subprocess.CompletedProcess([], 72, stdout="", stderr="")
+        with mock.patch.object(check.sys, "platform", "darwin"), \
+                mock.patch.object(check.shutil, "which", side_effect={"nm": "/usr/bin/nm"}.get), \
+                mock.patch.object(check.subprocess, "run", return_value=missing):
+            self.assertEqual(check.find_nm(), "/usr/bin/nm")
 
     def test_a_program_that_does_not_link_or_hangs_fails(self):
         for error in (check.subprocess.CalledProcessError(1, "clang++"),

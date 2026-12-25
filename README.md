@@ -233,7 +233,7 @@ Linux is built for both x64 and ARM64; the x64 job runs in an `ubuntu:22.04` con
 | Input | Description | Default |
 |-------|-------------|---------|
 | `skia_branch` | Skia branch to build | `chrome/m158` |
-| `skia_commit` | Full Skia commit to build; every job of a run builds the same one | head of the branch when the run starts |
+| `skia_commit` | Full Skia commit to build; every job of a run builds the same one. The run does not check that it belongs to `skia_branch` | head of the branch when the run starts |
 | `platforms` | Platforms to build (comma-separated `mac`, `ios`, `visionos`, `win`, `linux`, `wasm`, or `all`); a subset requests runners and publishes packages only for those platforms | `all` |
 | `skip_release` | Skip creating release | `false` |
 | `test_mode` | Skip build, create dummy files | `false` |

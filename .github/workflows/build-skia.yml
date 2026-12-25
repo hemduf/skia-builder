@@ -10,7 +10,7 @@ on:
         type: string
         default: 'chrome/m158'
       skia_commit:
-        description: 'Full Skia commit to build (empty = head of the branch when the run starts)'
+        description: 'Full Skia commit of the branch to build (empty = head of the branch when the run starts)'
         required: false
         type: string
         default: ''
@@ -56,7 +56,7 @@ on:
         default: ''
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.skia_branch || 'chrome/m158' }}-${{ inputs.platforms || 'all' }}-${{ inputs.skip_release && 'skip-release' || 'release' }}-${{ inputs.publish_arm64_run_id || 'build' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.skia_branch || 'chrome/m158' }}-${{ inputs.skia_commit || 'head' }}-${{ inputs.platforms || 'all' }}-${{ inputs.skip_release && 'skip-release' || 'release' }}-${{ inputs.publish_arm64_run_id || 'build' }}
   cancel-in-progress: ${{ inputs.publish_arm64_run_id == '' }}
 
 env:
