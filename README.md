@@ -42,7 +42,7 @@ make serve-wasm # Serve the WASM example
 The script is called as follows
 
 ```
-build-skia.py [-h] [-config {Debug,Release}] [-archs ARCHS] [-branch BRANCH] [-emscripten-version VERSION] [--shallow] {mac,ios,visionos,win,linux,wasm,xcframework}
+build-skia.py [-h] [-config {Debug,Release}] [-archs ARCHS] [-branch BRANCH] [-commit COMMIT] [-emscripten-version VERSION] [--shallow] {mac,ios,visionos,win,linux,wasm,xcframework}
 ```
 
 ## Building on macOS
@@ -120,11 +120,10 @@ A static library links only on a system whose C and C++ libraries have every fun
 Newer systems link the x64 packages too. Before packaging, CI runs `tools/check_linux_symbols.py` on the x64 libraries: it fails when one of them needs a symbol that glibc 2.35 or the C++ library of GCC 12 does not have (for example `__isoc23_strtol` of glibc 2.38). It needs `nm` or `llvm-nm`:
 
 ```bash
-python3 tools/check_linux_symbols.py build/linux-gpu/lib/Release/x64 \
-  --allow-undefined '_ZN6skjson*' --allow-undefined '_ZNK6skjson*'
+python3 tools/check_linux_symbols.py build/linux-gpu/lib/Release/x64
 ```
 
-Run it on the oldest system the package must support (it uses that system's libraries as the reference); on a newer one it still reports the symbols whose version is newer than the limits (`--max-version GLIBC=2.35` and so on). The packages do not ship Skia's JSON reader (`skjson`), which skottie calls; hence the two `--allow-undefined` patterns.
+Run it on the oldest system the package must support (it uses that system's libraries as the reference); on a newer one it still reports the symbols whose version is newer than the limits (`--max-version GLIBC=2.35` and so on).
 
 To build an x64 package with the same minimum yourself, run the build in Ubuntu 22.04 with `libstdc++-12-dev` installed: Clang takes the C++ headers of the newest GCC it finds.
 
@@ -207,6 +206,22 @@ In CI, MD builds are published as separate zips: `skia-build-win-x64-gpu-md-rele
 
 Windows x64/Win32 GPU builds enable ANGLE (`skia_use_angle=true`). The Windows packages include `libEGL.dll`/`libGLESv2.dll` and their import libs (`libEGL.dll.lib`/`libGLESv2.dll.lib`) alongside the Skia libraries, plus the ANGLE headers (EGL, GLES2/3, KHR) under `include/angle/` — add that directory to your include paths to use `<EGL/egl.h>` etc. The ANGLE DLLs are self-contained, so the same DLLs work with both MT and MD packages.
 
+## Linking Skottie
+
+Skottie calls Skia's JSON reader, which is a library of its own: `libjsonreader.a` (`jsonreader.lib` on Windows), with the header `modules/jsonreader/SkJSONReader.h`. Packages built before December 2026 do not have it, and Skottie does not link with them. Static libraries are read in order, so name the users first:
+
+```text
+skottie jsonreader sksg skshaper skunicode_icu skunicode_core skia
+```
+
+Skia is built without RTTI: compile a file that derives from a Skia class (`skresources::ResourceProvider`, `skottie::MarkerObserver`) with `-fno-rtti` (`/GR-` with MSVC).
+
+Before packaging, CI runs `tools/check_skottie_link.py` for every platform. It checks that the reader defines every symbol that Skottie needs from it. Where the runner can run the result, it also builds and runs `tests/skottie_link/main.cpp` with the package:
+
+```bash
+python3 tools/check_skottie_link.py mac build/mac-gpu/lib --include build/include
+```
+
 ## CI / GitHub Actions
 
 The repository includes a GitHub Actions workflow (`.github/workflows/build-skia.yml`) that builds all platforms in parallel and creates releases tagged with the Skia branch name.
@@ -218,6 +233,7 @@ Linux is built for both x64 and ARM64; the x64 job runs in an `ubuntu:22.04` con
 | Input | Description | Default |
 |-------|-------------|---------|
 | `skia_branch` | Skia branch to build | `chrome/m158` |
+| `skia_commit` | Full Skia commit to build; every job of a run builds the same one. The run does not check that it belongs to `skia_branch` | head of the branch when the run starts |
 | `platforms` | Platforms to build (comma-separated `mac`, `ios`, `visionos`, `win`, `linux`, `wasm`, or `all`); a subset requests runners and publishes packages only for those platforms | `all` |
 | `skip_release` | Skip creating release | `false` |
 | `test_mode` | Skip build, create dummy files | `false` |

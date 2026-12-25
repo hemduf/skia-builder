@@ -210,6 +210,11 @@ class PublishedArchiveTests(unittest.TestCase):
         for system in (UBUNTU_22_04, UBUNTU_24_04):
             self.assertEqual(check.find_problems(REBUILT_M158, system, LIMITS, SKJSON), {})
 
+    def test_the_reader_of_the_package_needs_no_exception(self):
+        package = dict(REBUILT_M158)
+        package["libjsonreader.a"] = library(defined=["_ZN6skjson3DOMC1EPKcm"], undefined=["memcpy"])
+        self.assertEqual(check.find_problems(package, UBUNTU_22_04, LIMITS), {})
+
     def test_skjson_is_reported_unless_allowed(self):
         problems = check.find_problems(REBUILT_M158, UBUNTU_22_04, LIMITS)
         self.assertEqual(self.symbols(problems), {"libskottie.a": ["_ZN6skjson3DOMC1EPKcm"]})

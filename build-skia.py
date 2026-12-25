@@ -179,35 +179,36 @@ def check_direct_dawn_entry_points(symbols):
 # Unicode backend configuration
 USE_LIBGRAPHEME = False  # Set to True to use libgrapheme instead of ICU
 
-# Shared libraries
+# Shared libraries. jsonreader is the JSON reader that skottie calls: Skia builds
+# it as a component of its own, so skottie does not link without it.
 LIBS = {
     "mac": [
-        "libskia.a", "libskottie.a", "libskshaper.a", "libsksg.a",
+        "libskia.a", "libskottie.a", "libjsonreader.a", "libskshaper.a", "libsksg.a",
         "libskparagraph.a", "libsvg.a", "libskunicode_core.a",
         "libskunicode_libgrapheme.a" if USE_LIBGRAPHEME else "libskunicode_icu.a"
     ],
     "ios": [
-        "libskia.a", "libskottie.a", "libsksg.a", "libskshaper.a",
+        "libskia.a", "libskottie.a", "libjsonreader.a", "libsksg.a", "libskshaper.a",
         "libskparagraph.a", "libsvg.a", "libskunicode_core.a",
         "libskunicode_libgrapheme.a" if USE_LIBGRAPHEME else "libskunicode_icu.a"
     ],
     "visionos": [
-        "libskia.a", "libskottie.a", "libsksg.a", "libskshaper.a",
+        "libskia.a", "libskottie.a", "libjsonreader.a", "libsksg.a", "libskshaper.a",
         "libskparagraph.a", "libsvg.a", "libskunicode_core.a",
         "libskunicode_libgrapheme.a" if USE_LIBGRAPHEME else "libskunicode_icu.a"
     ],
     "win": [
-        "skia.lib", "skottie.lib", "sksg.lib", "skshaper.lib",
+        "skia.lib", "skottie.lib", "jsonreader.lib", "sksg.lib", "skshaper.lib",
         "skparagraph.lib", "svg.lib", "skunicode_core.lib",
         "skunicode_libgrapheme.lib" if USE_LIBGRAPHEME else "skunicode_icu.lib"
     ],
     "wasm": [
-        "libskia.a", "libskottie.a", "libskshaper.a", "libsksg.a",
+        "libskia.a", "libskottie.a", "libjsonreader.a", "libskshaper.a", "libsksg.a",
         "libskparagraph.a", "libsvg.a", "libskunicode_core.a",
         "libskunicode_libgrapheme.a" if USE_LIBGRAPHEME else "libskunicode_icu.a"
     ],
     "linux": [
-        "libskia.a", "libskottie.a", "libskshaper.a", "libsksg.a",
+        "libskia.a", "libskottie.a", "libjsonreader.a", "libskshaper.a", "libsksg.a",
         "libskparagraph.a", "libsvg.a", "libskunicode_core.a",
         "libskunicode_libgrapheme.a" if USE_LIBGRAPHEME else "libskunicode_icu.a"
     ]
@@ -234,6 +235,7 @@ ANGLE_FILES_WIN = ["libEGL.dll", "libEGL.dll.lib", "libGLESv2.dll", "libGLESv2.d
 PACKAGE_DIRS = [
     "include",
     "modules/skottie",
+    "modules/jsonreader",
     "modules/skparagraph",
     "modules/skshaper",
     "modules/skresources",
@@ -514,6 +516,7 @@ class SkiaBuildScript:
         self.archs = []
         self.xcframework = False
         self.branch = None
+        self.commit = None
         self.variant = "gpu"
         self.target = "all"  # device, simulator, or all
         self.crt = "MT"  # Windows CRT linkage: MT (static) or MD (dynamic)
@@ -529,6 +532,9 @@ class SkiaBuildScript:
         parser.add_argument("-config", choices=["Debug", "Release"], default="Release", help="Build configuration")
         parser.add_argument("-archs", help="Target architectures (comma-separated)")
         parser.add_argument("-branch", help=f"Skia Git branch to checkout (default: {DEFAULT_SKIA_BRANCH})", default=DEFAULT_SKIA_BRANCH)
+        parser.add_argument("-commit",
+                           help="Full Skia commit to build instead of the head of the branch, so that several "
+                                "builds hold the same source while the branch moves")
         parser.add_argument("-variant", choices=["cpu", "gpu", "graphite"], default="gpu",
                            help="Build variant: cpu (no GPU), gpu (Graphite/Dawn; Ganesh/WebGL on wasm) "
                                 "or graphite (wasm only: Graphite on WebGPU via emdawnwebgpu)")
@@ -566,6 +572,9 @@ class SkiaBuildScript:
                 self.archs = self.get_default_archs()
 
         self.branch = args.branch
+        if args.commit and not re.fullmatch(r"[0-9a-f]{40}", args.commit):
+            parser.error("-commit must be a full commit of 40 lower-case hexadecimal digits")
+        self.commit = args.commit
         self.variant = args.variant
         if self.variant == "graphite" and self.platform != "wasm":
             colored_print("Error: -variant graphite is only supported for wasm.", Colors.FAIL)
@@ -1670,7 +1679,23 @@ if (skia_use_angle) {
             # `git checkout <branch>` cannot find another branch. -f discards
             # local changes (earlier patches), as reset --hard did.
             subprocess.run(["git", "checkout", "-f", "-B", self.branch, "FETCH_HEAD"], check=True)
+        self.checkout_skia_commit()
         colored_print("Skia repository setup complete.", Colors.OKGREEN)
+
+    def checkout_skia_commit(self):
+        """Check out -commit when the branch has moved past it, and report the commit built."""
+        def head():
+            return subprocess.run(["git", "rev-parse", "HEAD"], cwd=SKIA_SRC_DIR, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        if self.commit and head() != self.commit:
+            fetch_command = ["git", "fetch"] + (["--depth", "1"] if self.shallow_clone else [])
+            subprocess.run(fetch_command + ["origin", self.commit], cwd=SKIA_SRC_DIR, check=True)
+            subprocess.run(["git", "checkout", "-f", "-B", self.branch, "FETCH_HEAD"],
+                           cwd=SKIA_SRC_DIR, check=True)
+            if head() != self.commit:
+                raise RuntimeError(f"Skia is at {head()}, not at the requested commit {self.commit}")
+        colored_print(f"Skia commit: {head()}", Colors.OKGREEN)
 
     def setup_gn_for_windows_arm64(self):
         """Make the pinned upstream downloader use x64 GN on Windows ARM64.

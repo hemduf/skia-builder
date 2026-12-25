@@ -9,6 +9,11 @@ on:
         required: false
         type: string
         default: 'chrome/m158'
+      skia_commit:
+        description: 'Full Skia commit of the branch to build (empty = head of the branch when the run starts)'
+        required: false
+        type: string
+        default: ''
       platforms:
         description: 'Platforms to build (comma-separated, or "all")'
         required: false
@@ -51,7 +56,7 @@ on:
         default: ''
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.skia_branch || 'chrome/m158' }}-${{ inputs.platforms || 'all' }}-${{ inputs.skip_release && 'skip-release' || 'release' }}-${{ inputs.publish_arm64_run_id || 'build' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.skia_branch || 'chrome/m158' }}-${{ inputs.skia_commit || 'head' }}-${{ inputs.platforms || 'all' }}-${{ inputs.skip_release && 'skip-release' || 'release' }}-${{ inputs.publish_arm64_run_id || 'build' }}
   cancel-in-progress: ${{ inputs.publish_arm64_run_id == '' }}
 
 env:
@@ -68,6 +73,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       include: ${{ steps.select.outputs.include }}
+      skia_commit: ${{ steps.commit.outputs.skia_commit }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -79,6 +85,24 @@ jobs:
         env:
           PLATFORMS: ${{ inputs.platforms || 'all' }}
         run: python3 tools/select_build_matrix.py --matrix .github/build-skia-matrix.json --platforms "$PLATFORMS"
+
+      - name: Select one Skia commit for every job
+        # Jobs start hours apart, and the branch may move in between: all
+        # packages of a run hold the same Skia.
+        id: commit
+        env:
+          SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m158' }}
+          SKIA_COMMIT: ${{ inputs.skia_commit }}
+        run: |
+          if [ -z "$SKIA_COMMIT" ]; then
+            SKIA_COMMIT=$(git ls-remote --exit-code https://github.com/google/skia.git "refs/heads/$SKIA_BRANCH" | cut -f 1)
+          fi
+          if ! printf '%s' "$SKIA_COMMIT" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "::error::not a full Skia commit: '$SKIA_COMMIT'"
+            exit 1
+          fi
+          echo "Skia $SKIA_BRANCH at $SKIA_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "skia_commit=$SKIA_COMMIT" >> "$GITHUB_OUTPUT"
 
   build-skia:
     needs: plan
@@ -264,17 +288,14 @@ jobs:
             MIN_VERSION_ARGS="$MIN_VERSION_ARGS -visionos-min-version ${{ inputs.visionos_min_version }}"
           fi
           CONFIG="${{ matrix.config || 'Release' }}"
-          python3 build-skia.py ${{ matrix.platform }} -variant ${{ matrix.variant }} -config $CONFIG --shallow -branch ${{ env.SKIA_BRANCH }} $ARCH_ARG $TARGET_ARG $CRT_ARG $MIN_VERSION_ARGS
+          python3 build-skia.py ${{ matrix.platform }} -variant ${{ matrix.variant }} -config $CONFIG --shallow -branch ${{ env.SKIA_BRANCH }} -commit ${{ needs.plan.outputs.skia_commit }} $ARCH_ARG $TARGET_ARG $CRT_ARG $MIN_VERSION_ARGS
 
       - name: Check the symbols the Linux x64 libraries need
         # Fails when a library needs a symbol newer than glibc 2.35 or the C++
         # library of GCC 12 (for example __isoc23_strtol from glibc 2.38).
-        # skjson is Skia's JSON reader, which skottie uses and the package does
-        # not ship yet.
         if: ${{ !inputs.test_mode && matrix.platform == 'linux' && matrix.arch == 'x64' }}
         run: |
-          python3 tools/check_linux_symbols.py "build/linux-${{ matrix.variant }}/lib/${{ matrix.config || 'Release' }}/x64" \
-            --allow-undefined '_ZN6skjson*' --allow-undefined '_ZNK6skjson*'
+          python3 tools/check_linux_symbols.py "build/linux-${{ matrix.variant }}/lib/${{ matrix.config || 'Release' }}/x64"
 
       - name: Validate Linux ARM64 output
         if: ${{ !inputs.test_mode && matrix.platform == 'linux' && matrix.arch == 'arm64' }}
@@ -298,6 +319,19 @@ jobs:
             SUFFIX="${SUFFIX}-md"
           fi
           python3 tools/validate_windows_arm64.py "build/win-${SUFFIX}/lib/${{ matrix.config }}/arm64"
+
+      - name: Check that a Skottie program links
+        # Every platform: the package holds the JSON reader that skottie calls.
+        # Where the runner can run the result, a small program is linked too.
+        if: ${{ !inputs.test_mode }}
+        shell: bash
+        run: |
+          SUFFIX="${{ matrix.variant }}"
+          if [ "${{ matrix.crt }}" = "MD" ]; then
+            SUFFIX="${SUFFIX}-md"
+          fi
+          python3 tools/check_skottie_link.py ${{ matrix.platform }} "build/${{ matrix.platform }}-${SUFFIX}/lib" \
+            --include build/include --crt ${{ matrix.crt || 'MT' }}
 
       - name: Set archive name
         id: archive

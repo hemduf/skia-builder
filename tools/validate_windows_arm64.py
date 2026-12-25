@@ -10,8 +10,8 @@ from pathlib import Path
 
 
 REQUIRED_LIBRARIES = (
-    'skia.lib', 'skottie.lib', 'sksg.lib', 'skshaper.lib', 'skparagraph.lib',
-    'svg.lib', 'skunicode_core.lib', 'skunicode_icu.lib', 'dawn_combined.lib',
+    'skia.lib', 'skottie.lib', 'jsonreader.lib', 'sksg.lib', 'skshaper.lib',
+    'skparagraph.lib', 'svg.lib', 'skunicode_core.lib', 'skunicode_icu.lib', 'dawn_combined.lib',
 )
 
 
