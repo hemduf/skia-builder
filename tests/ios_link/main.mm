@@ -1,4 +1,4 @@
-// Draws with Ganesh on Metal, asks ICU for word limits and draws a Lottie frame,
+// Draws with Ganesh on Metal, asks ICU for the words of a Chinese text and draws a Lottie frame,
 // to prove that an iOS package links with a program that uses these parts.
 // tools/check_ios_package.py links it for each architecture of a package. It
 // also runs, for example with `xcrun simctl spawn <device> <program>`.
@@ -44,9 +44,18 @@ int main() {
     if (!animation) return fail("The animation did not load");
 
     const auto unicode = SkUnicodes::ICU::Make();
-    std::vector<SkUnicode::Position> words;
-    if (!unicode || !unicode->getWords("two words", 9, "en", &words) || words.empty()) {
-        return fail("ICU gave no words");
+    if (!unicode) return fail("ICU did not start");
+    // 你好 / ， / 世界, in bytes of UTF-8. Without the Chinese and Japanese
+    // dictionary, or the rules that ask for it, a word ends after each character.
+    static constexpr char text[] = "\xe4\xbd\xa0\xe5\xa5\xbd\xef\xbc\x8c\xe4\xb8\x96\xe7\x95\x8c";
+    for (const char* locale : {"en", "zh", "ja"}) {
+        const auto words = unicode->makeBreakIterator(locale, SkUnicode::BreakType::kWords);
+        if (!words || !words->setText(text, sizeof(text) - 1)) return fail("ICU gave no words");
+        std::vector<SkUnicode::Position> limits{words->first()};
+        while (!words->isDone()) limits.push_back(words->next());
+        if (limits != std::vector<SkUnicode::Position>{0, 6, 9, 15}) {
+            return fail("ICU found other Chinese words");
+        }
     }
 
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();

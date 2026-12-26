@@ -71,14 +71,16 @@ python3 build-skia.py -config Release -branch chrome/m158 mac
 python3 build-skia.py -config Release -branch chrome/m158 ios
 ```
 
-The device and the simulator are two platforms for the linker, also on arm64, so each has its own package: `skia-build-ios-device-arm64-gpu-release.zip` and `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip`. Both need iOS 14.0 or later. Before packaging, CI runs `tools/check_ios_package.py` on each: every library is there with its architectures, every object is marked for the right platform and minimum iOS, and a small program (Ganesh Metal, ICU, the JSON reader and Skottie) links. The same for the simulator:
+The device and the simulator are two platforms for the linker, also on arm64, so each has its own package: `skia-build-ios-device-arm64-gpu-release.zip` and `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip`. Both need iOS 14.0 or later. Before packaging, CI runs `tools/check_ios_package.py` on each: every library is there with its architectures, every object is marked for the right platform and minimum iOS, the ICU data finds Chinese and Japanese words as on macOS, and a small program (Ganesh Metal, ICU, the JSON reader and Skottie) links. The same for the simulator:
 
 ```bash
 python3 build-skia.py ios -target simulator -archs arm64,x86_64 -branch chrome/m158
-python3 tools/check_ios_package.py simulator build/ios-gpu/lib --include build/include
+python3 tools/check_ios_package.py simulator build/ios-gpu/lib --include build/include --icu-data build/share/icudtl.dat
 ```
 
 In the iOS packages of the releases up to `chrome/m158-jsonreader`, the ICU data is marked as macOS, and Xcode refuses to link it (#32).
+
+Skia embeds a smaller ICU data file on iOS than on macOS. Up to `chrome/m158-ios`, it cannot find Chinese and Japanese words: in most languages each Chinese character is a word (#34). The build now adds three parts of the macOS data to it: the dictionary `cjdict.dict`, and `word.brk` and `ja.res`, without which ICU does not use the dictionary. They add 2.0 MB to a program that uses ICU, and the word rules are then those of macOS; the full macOS data would add 4.3 MB. The rest of the iOS data is unchanged. The visionOS packages keep the data of Skia for iOS, without these words.
 
 ### Build an XCFramework
 

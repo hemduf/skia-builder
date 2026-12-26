@@ -344,7 +344,7 @@ jobs:
             MIN_VERSION_ARG="--min-version ${{ inputs.ios_min_version }}"
           fi
           python3 tools/check_ios_package.py ${{ matrix.target }} "build/ios-${{ matrix.variant }}/lib" \
-            --include build/include $MIN_VERSION_ARG
+            --include build/include --icu-data build/share/icudtl.dat $MIN_VERSION_ARG
 
       - name: Set archive name
         id: archive
