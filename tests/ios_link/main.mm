@@ -45,15 +45,20 @@ int main() {
 
     const auto unicode = SkUnicodes::ICU::Make();
     if (!unicode) return fail("ICU did not start");
-    // 你好 / ， / 世界, in bytes of UTF-8. Without the Chinese and Japanese
-    // dictionary, or the rules that ask for it, a word ends after each character.
-    static constexpr char text[] = "\xe4\xbd\xa0\xe5\xa5\xbd\xef\xbc\x8c\xe4\xb8\x96\xe7\x95\x8c";
+    // 我 / 来到 / 北京 / 清华大学 / 学习 / 中文, in bytes of UTF-8. Without the Chinese
+    // and Japanese dictionary, or the rules that ask for it, a word is one character
+    // in most languages, and the whole text in Japanese.
+    static constexpr char text[] = "\xe6\x88\x91\xe6\x9d\xa5\xe5\x88\xb0\xe5\x8c\x97\xe4\xba\xac"
+                                   "\xe6\xb8\x85\xe5\x8d\x8e\xe5\xa4\xa7\xe5\xad\xa6"
+                                   "\xe5\xad\xa6\xe4\xb9\xa0\xe4\xb8\xad\xe6\x96\x87";
     for (const char* locale : {"en", "zh", "ja"}) {
         const auto words = unicode->makeBreakIterator(locale, SkUnicode::BreakType::kWords);
         if (!words || !words->setText(text, sizeof(text) - 1)) return fail("ICU gave no words");
-        std::vector<SkUnicode::Position> limits{words->first()};
-        while (!words->isDone()) limits.push_back(words->next());
-        if (limits != std::vector<SkUnicode::Position>{0, 6, 9, 15}) {
+        std::vector<SkBreakIterator::Position> limits;
+        for (auto limit = words->first(); !words->isDone(); limit = words->next()) {
+            limits.push_back(limit);
+        }
+        if (limits != std::vector<SkBreakIterator::Position>{0, 3, 9, 15, 27, 33, 39}) {
             return fail("ICU found other Chinese words");
         }
     }
