@@ -10,7 +10,8 @@ this checks that:
 - every object of the library is marked for the platform of the target (the
   simulator is a platform of its own) and for the minimum iOS of the build;
 - tests/ios_link/main.mm (Ganesh Metal, ICU, the JSON reader and Skottie) links
-  for that minimum, without a warning of the linker.
+  for that minimum, without a warning of the linker. skparagraph, svg and
+  skshaper are linked whole, because the program calls nothing in them.
 
     python3 tools/check_ios_package.py device build/ios-gpu/lib --include build/include
 """
@@ -33,6 +34,7 @@ TARGETS = {
 # Users first: static libraries are read in order.
 LINK_ORDER = ("skparagraph", "svg", "skottie", "jsonreader", "sksg", "skshaper",
               "skunicode_icu", "skunicode_core", "skia")
+WHOLE = ("skparagraph", "svg", "skshaper")
 FRAMEWORKS = ("CoreFoundation", "CoreGraphics", "CoreText", "Foundation", "Metal")
 # Seconds. A hung tool must not hold a runner for hours.
 TIMEOUT = 600
@@ -72,6 +74,13 @@ def object_versions(text):
     return versions
 
 
+def same_version(first, second):
+    """Whether two versions are equal; the compiler writes 15 as 15.0."""
+    def parts(version):
+        return re.sub(r"(\.0+)+$", "", version)
+    return parts(first) == parts(second)
+
+
 def version_problems(versions, platform, minimum):
     """The objects that are not built for this platform and minimum system."""
     if not versions:
@@ -80,7 +89,7 @@ def version_problems(versions, platform, minimum):
     for (name, _), found in versions.items():
         if found is None:
             problems.append(f"{name} has no platform")
-        elif found != (str(platform), minimum):
+        elif found[0] != str(platform) or not same_version(found[1], minimum):
             problems.append(f"{name} is for platform {found[0]}, minimum {found[1]}; "
                             f"expected platform {platform}, minimum {minimum}")
     return problems
@@ -88,7 +97,8 @@ def version_problems(versions, platform, minimum):
 
 def link_command(target, directory, arch, include, minimum, program):
     _, sdk, suffix, _ = TARGETS[target]
-    libraries = [directory / f"lib{name}.a" for name in LINK_ORDER]
+    libraries = [("-Wl,-force_load," if name in WHOLE else "") + str(directory / f"lib{name}.a")
+                 for name in LINK_ORDER]
     frameworks = [part for name in FRAMEWORKS for part in ("-framework", name)]
     return ["xcrun", "--sdk", sdk, "clang++", "-std=c++20", "-fobjc-arc", "-DSK_RELEASE",
             "-target", f"{arch}-apple-ios{minimum}{suffix}", f"-I{include}", PROGRAM,
@@ -121,8 +131,8 @@ def check(target, root, include, minimum, libraries):
                     versions = object_versions(output(["otool", "-arch", part, "-l", library]))
                     for problem in version_problems(versions, platform, minimum):
                         fail(f"{library} {part}: {problem}")
-            except subprocess.CalledProcessError as error:
-                fail(f"{library}: {error}\n{error.stderr}")
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                fail(f"{library}: {error}\n{error.stderr or ''}")
         if failures != before:
             continue
         print(f"OK {directory}: {len(libraries)} libraries for platform {platform}, "
@@ -131,8 +141,8 @@ def check(target, root, include, minimum, libraries):
             try:
                 output(link_command(target, directory, arch, include, minimum,
                                     Path(temporary, "ios_link")))
-            except subprocess.CalledProcessError as error:
-                fail(f"{directory}: the program does not link\n{error.stderr}")
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                fail(f"{directory}: the program does not link\n{error.stderr or error}")
             else:
                 print(f"OK {directory}: a Ganesh Metal program links")
     return failures

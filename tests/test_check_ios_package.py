@@ -49,6 +49,12 @@ class VersionTests(unittest.TestCase):
     def test_another_minimum_system_is_refused(self):
         self.assertEqual(1, len(self.problems(load_commands("a.o", 2, "18.0"))))
 
+    def test_a_minimum_without_its_zero_is_the_same(self):
+        # The compiler writes the target ios15 as 15.0.
+        self.assertEqual([], self.problems(load_commands("a.o", 2, "15.0"), minimum="15"))
+        self.assertEqual(1, len(self.problems(load_commands("a.o", 2, "15.1"), minimum="15")))
+        self.assertEqual(1, len(self.problems(load_commands("a.o", 2, "1.0"), minimum="10")))
+
     def test_two_objects_of_one_name_are_both_read(self):
         self.assertEqual(1, len(self.problems(load_commands("a.o", 1) + load_commands("a.o", 2))))
 
@@ -64,6 +70,12 @@ class LinkCommandTests(unittest.TestCase):
     def test_every_library_of_skia_is_linked(self):
         self.assertEqual({f"lib{name}.a" for name in check.LINK_ORDER},
                          set(build_skia.LIBS["ios"]))
+
+    def test_libraries_that_the_program_does_not_call_are_linked_whole(self):
+        command = check.link_command("device", Path("lib"), "arm64", Path("include"),
+                                     "14.0", Path("program"))
+        for name in ("skparagraph", "svg", "skshaper"):
+            self.assertIn(f"-Wl,-force_load,{Path('lib', f'lib{name}.a')}", command)
 
     def test_the_target_selects_the_sdk_and_the_triple(self):
         for target, sdk, triple in (("device", "iphoneos", "arm64-apple-ios14.0"),
@@ -87,6 +99,8 @@ class CheckTests(unittest.TestCase):
                 return archs
             if command[0] == "otool":
                 return load_commands("a.o", platform)
+            if link == "hang":
+                raise subprocess.TimeoutExpired(command, check.TIMEOUT)
             if link:
                 raise subprocess.CalledProcessError(link, command, stderr="ld: refused")
             return ""
@@ -127,6 +141,9 @@ class CheckTests(unittest.TestCase):
         failures, log, _ = self.check(link=1)
         self.assertEqual(2, failures)
         self.assertIn("ld: refused", log)
+
+    def test_a_tool_that_hangs_fails_and_the_other_architecture_is_still_checked(self):
+        self.assertEqual((2, 2), self.check(link="hang")[::2])
 
 
 if __name__ == "__main__":

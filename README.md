@@ -71,10 +71,10 @@ python3 build-skia.py -config Release -branch chrome/m158 mac
 python3 build-skia.py -config Release -branch chrome/m158 ios
 ```
 
-The device and the simulator are two platforms for the linker, also on arm64, so each has its own package: `skia-build-ios-device-arm64-gpu-release.zip` and `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip`. Both need iOS 14.0 or later. Before packaging, CI runs `tools/check_ios_package.py` on each: every library is there with its architectures, every object is marked for the right platform and minimum iOS, and a small program (Ganesh Metal, ICU, the JSON reader and Skottie) links:
+The device and the simulator are two platforms for the linker, also on arm64, so each has its own package: `skia-build-ios-device-arm64-gpu-release.zip` and `skia-build-ios-simulator-arm64-x86_64-gpu-release.zip`. Both need iOS 14.0 or later. Before packaging, CI runs `tools/check_ios_package.py` on each: every library is there with its architectures, every object is marked for the right platform and minimum iOS, and a small program (Ganesh Metal, ICU, the JSON reader and Skottie) links. The same for the simulator:
 
 ```bash
-python3 tools/check_ios_package.py device build/ios-gpu/lib --include build/include
+python3 build-skia.py ios -target simulator -archs arm64,x86_64 -branch chrome/m158
 python3 tools/check_ios_package.py simulator build/ios-gpu/lib --include build/include
 ```
 
