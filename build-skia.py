@@ -786,8 +786,9 @@ class SkiaBuildScript:
                 )
                 sdk_path = sdk_result.stdout.strip()
                 colored_print(f"Using iOS Simulator SDK: {sdk_path}", Colors.OKBLUE)
+                target_triple = f"{arch}-apple-ios{self.ios_min_version}-simulator"
                 extra_cflags += [
-                    "-target", f"{arch}-apple-ios{self.ios_min_version}-simulator",
+                    "-target", target_triple,
                     "-isysroot", sdk_path,
                     "-I../../../src/skia/third_party/externals/expat/lib",
                 ]
@@ -799,11 +800,19 @@ class SkiaBuildScript:
                 )
                 sdk_path = sdk_result.stdout.strip()
                 colored_print(f"Using iOS Device SDK: {sdk_path}", Colors.OKBLUE)
+                target_triple = f"{arch}-apple-ios{self.ios_min_version}"
                 extra_cflags += [
-                    "-target", f"{arch}-apple-ios{self.ios_min_version}",
+                    "-target", target_triple,
                     "-isysroot", sdk_path,
                     "-I../../../src/skia/third_party/externals/expat/lib",
                 ]
+            # The ICU data (icudtl_dat.S) is assembly. Without the target it is
+            # marked as macOS, and Xcode's linker refuses it in an iOS program.
+            gn_args += f'''extra_asmflags = [
+        "-target", "{target_triple}",
+        "-isysroot", "{sdk_path}"
+    ]
+'''
         elif self.platform == "visionos":
             gn_args += "target_cpu = \"arm64\"\n"
 

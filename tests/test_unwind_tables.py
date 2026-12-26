@@ -88,6 +88,21 @@ class UnwindTablesGnArgsTests(unittest.TestCase):
         self.assertEqual(["-target", "arm64-apple-macos11.0", UNWIND], self.extra_cflags(gn_args))
         self.assertIn('extra_asmflags = [ "-target", "arm64-apple-macos11.0" ]', gn_args)
 
+    def test_the_assembly_of_ios_has_the_target_of_its_other_objects(self):
+        # icudtl_dat.S is the only assembly source. Without a target it is
+        # marked as macOS, and no iOS program links with ICU.
+        for arch, target, triple in (
+                ("arm64", "device", "arm64-apple-ios14.0"),
+                ("arm64", "simulator", "arm64-apple-ios14.0-simulator"),
+                ("x86_64", "simulator", "x86_64-apple-ios14.0-simulator")):
+            with self.subTest(triple=triple):
+                gn_args = self.generate("ios", arch, target=target)
+                blocks = re.findall(r"extra_asmflags = \[(.*?)\]", gn_args, re.DOTALL)
+                self.assertEqual(1, len(blocks), gn_args)
+                self.assertEqual(["-target", triple, "-isysroot", "/fixture/sdk"],
+                                 re.findall(r'"([^"]*)"', blocks[0]))
+                self.assertIn(triple, self.extra_cflags(gn_args))
+
     def test_min_version_overrides_reach_the_target_triples(self):
         original = build_skia.SkiaBuildScript.__init__
 

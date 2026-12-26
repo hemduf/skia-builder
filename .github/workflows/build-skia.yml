@@ -333,6 +333,19 @@ jobs:
           python3 tools/check_skottie_link.py ${{ matrix.platform }} "build/${{ matrix.platform }}-${SUFFIX}/lib" \
             --include build/include --crt ${{ matrix.crt || 'MT' }}
 
+      - name: Check that an iOS program links
+        # A package for the wrong platform, or with one object marked for
+        # another platform, fails here and not in the first application.
+        if: ${{ !inputs.test_mode && matrix.platform == 'ios' }}
+        shell: bash
+        run: |
+          MIN_VERSION_ARG=""
+          if [ -n "${{ inputs.ios_min_version }}" ]; then
+            MIN_VERSION_ARG="--min-version ${{ inputs.ios_min_version }}"
+          fi
+          python3 tools/check_ios_package.py ${{ matrix.target }} "build/ios-${{ matrix.variant }}/lib" \
+            --include build/include $MIN_VERSION_ARG
+
       - name: Set archive name
         id: archive
         shell: bash
