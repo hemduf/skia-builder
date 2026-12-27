@@ -40,6 +40,7 @@ import argparse
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -138,6 +139,69 @@ DAWN_MONOLITHIC_ANCHOR = '      "-DDAWN_BUILD_MONOLITHIC_LIBRARY=OFF",\n'
 DAWN_MONOLITHIC_LINE = (
     '      f"-DDAWN_BUILD_MONOLITHIC_LIBRARY={\'STATIC\' if dawn_direct else \'OFF\'}",\n'
 )
+
+
+# The parts of ICU's data that find Chinese and Japanese words. Chromium's data
+# for iOS leaves the dictionary out, and its rules (word.brk, and those that
+# ja.res selects) never ask for one, so all three come from the data of the
+# other platforms.
+CJ_WORD_DATA = ("brkitr/cjdict.dict", "brkitr/ja.res", "brkitr/word.brk")
+
+
+def read_icu_data(data, start=0):
+    """(header, prefix, {name: content}) of the ICU data package at `start`.
+
+    A package is a header, a count, that many pairs of offsets (name, content)
+    sorted by name, the names, and the contents. The last content is taken to
+    reach the end of `data`. Raises ValueError when this is not a package.
+    """
+    try:
+        size, = struct.unpack_from("<H", data, start)
+        if data[start + 12:start + 16] != b"CmnD":
+            raise ValueError("not an ICU data package")
+        base = start + size
+        count, = struct.unpack_from("<I", data, base)
+        if count == 0 or count * 8 > len(data) - base - 4:
+            raise ValueError(f"an ICU data package of {count} items")
+        table = [struct.unpack_from("<II", data, base + 4 + 8 * i) for i in range(count)]
+        ends = [content for _, content in table[1:]] + [len(data) - base]
+        items = {}
+        for (name, content), end in zip(table, ends):
+            if not 0 < content <= end <= len(data) - base:
+                raise ValueError("an ICU data package with a wrong offset")
+            text = data[base + name:data.index(b"\0", base + name)].decode("ascii")
+            prefix, _, item = text.partition("/")
+            items[item] = data[base + content:base + end]
+    except struct.error as error:
+        raise ValueError(f"an incomplete ICU data package: {error}") from error
+    return data[start:base], prefix, items
+
+
+def write_icu_data(header, prefix, items):
+    """The ICU data package of these items, laid out as ICU's icupkg does."""
+    names = sorted(items)
+    start = 4 + 8 * len(names)
+    text = b"".join(f"{prefix}/{name}".encode("ascii") + b"\0" for name in names)
+    padding = -(start + len(text)) % 16
+    table, name_offset, content_offset = [struct.pack("<I", len(names))], start, start + len(text) + padding
+    for name in names:
+        table.append(struct.pack("<II", name_offset, content_offset))
+        name_offset += len(prefix) + len(name) + 2
+        content_offset += len(items[name])
+    return b"".join([header, *table, text, b"\xaa" * padding, *(items[name] for name in names)])
+
+
+def add_cj_word_data(ios, common):
+    """The ICU data for iOS with the Chinese and Japanese words of the common data."""
+    header, prefix, items = read_icu_data(ios)
+    _, common_prefix, common_items = read_icu_data(common)
+    if prefix != common_prefix:
+        raise ValueError(f"the ICU data for iOS is {prefix}, the common data {common_prefix}")
+    for name in CJ_WORD_DATA:
+        if name not in common_items:
+            raise ValueError(f"the common ICU data has no {name}")
+        items[name] = common_items[name]
+    return write_icu_data(header, prefix, items)
 
 
 def use_direct_dawn_entry_points(content):
@@ -717,11 +781,13 @@ class SkiaBuildScript:
     def sync_deps(self):
         os.chdir(SKIA_SRC_DIR)
         colored_print("Syncing Deps...", Colors.OKBLUE)
-        # patch_dawn_crt_runtime() edits this file, and git-sync-deps cannot
-        # check out another Abseil commit over a modified file.
-        abseil = SKIA_SRC_DIR / "third_party" / "externals" / "abseil-cpp"
-        if (abseil / ".git").exists():
-            subprocess.run(["git", "-C", str(abseil), "checkout", "--", "CMakeLists.txt"], check=True)
+        # patch_dawn_crt_runtime() and patch_ios_icu_data() edit these files, and
+        # git-sync-deps cannot check out another commit over a modified file. The
+        # checkout is also shared: visionOS takes the ICU data for iOS as it is.
+        for name, file in (("abseil-cpp", "CMakeLists.txt"), ("icu", "ios/icudtl.dat")):
+            repository = SKIA_SRC_DIR / "third_party" / "externals" / name
+            if (repository / ".git").exists():
+                subprocess.run(["git", "-C", str(repository), "checkout", "--", file], check=True)
         subprocess.run([sys.executable, "tools/git-sync-deps"], check=True)
 
     def variant_gn_args(self):
@@ -1276,6 +1342,21 @@ if (skia_use_angle) {
             raise RuntimeError(f"cannot set the CRT of Abseil: {absl_cmake} has changed")
         if new_content != content:
             absl_cmake.write_text(new_content)
+
+    def patch_ios_icu_data(self):
+        """Give the ICU data for iOS the Chinese and Japanese words (gh issue #34).
+
+        Skia's third_party/icu/BUILD.gn embeds icu/ios/icudtl.dat on iOS and
+        icu/common/icudtl.dat on macOS. sync_deps() restores the file first."""
+        if (self.platform != "ios" and not self.xcframework) or self.uses_libgrapheme():
+            return
+        icu = SKIA_SRC_DIR / "third_party" / "externals" / "icu"
+        ios = icu / "ios" / "icudtl.dat"
+        before = ios.read_bytes()
+        after = add_cj_word_data(before, (icu / "common" / "icudtl.dat").read_bytes())
+        ios.write_bytes(after)
+        colored_print(f"Added the Chinese and Japanese words to the ICU data for iOS: "
+                      f"{len(before)} -> {len(after)} bytes", Colors.OKGREEN)
 
     def patch_dawn_unwind_tables(self):
         """Give Dawn's CMake build the same unwind tables as the GN-built Skia code."""
@@ -1875,6 +1956,7 @@ if (skia_use_angle) {
             # GN compiles Graphite against these headers, so they come first.
             self.build_emdawnwebgpu_package()
         self.patch_dawn_crt_runtime()
+        self.patch_ios_icu_data()
         self.patch_dawn_unwind_tables()
         self.patch_dawn_direct_entry_points()
         self.patch_dawn_disable_cxx_modules()

@@ -9,11 +9,15 @@ this checks that:
 - each library has the architecture;
 - every object of the library is marked for the platform of the target (the
   simulator is a platform of its own) and for the minimum iOS of the build;
+- the ICU data inside libskunicode_icu.a finds Chinese and Japanese words with
+  the same dictionary and rules as share/icudtl.dat of the package, which is the
+  data that the macOS libraries embed;
 - tests/ios_link/main.mm (Ganesh Metal, ICU, the JSON reader and Skottie) links
   for that minimum, without a warning of the linker. skparagraph, svg and
   skshaper are linked whole, because the program calls nothing in them.
 
-    python3 tools/check_ios_package.py device build/ios-gpu/lib --include build/include
+    python3 tools/check_ios_package.py device build/ios-gpu/lib \
+        --include build/include --icu-data build/share/icudtl.dat
 """
 
 import argparse
@@ -95,6 +99,31 @@ def version_problems(versions, platform, minimum):
     return problems
 
 
+def word_data_problems(library, reference, slices, build_skia):
+    """What the ICU data in the bytes of a library lacks to find the words of `reference`.
+
+    `slices` is the number of architectures of the library; each has its data."""
+    # The start of the header: its size, the magic number, then the type of the data.
+    starts = [found.start() for found in
+              re.finditer(rb"(?s)..\xda\x27\x14\0\0\0\0\0\x02\0CmnD", library)]
+    if len(starts) != slices:
+        return [f"{len(starts)} ICU data packages for {slices} architectures"]
+    try:
+        expected = build_skia.read_icu_data(reference)[2]
+        packages = [build_skia.read_icu_data(library, start)[2] for start in starts]
+    except ValueError as error:
+        return [str(error)]
+    problems = []
+    for name in build_skia.CJ_WORD_DATA:
+        if name not in expected:
+            problems.append(f"the reference ICU data has no {name}")
+        elif any(name not in items for items in packages):
+            problems.append(f"the ICU data has no {name}")
+        elif any(items[name] != expected[name] for items in packages):
+            problems.append(f"{name} of the ICU data is not that of the other platforms")
+    return problems
+
+
 def link_command(target, directory, arch, include, minimum, program):
     _, sdk, suffix, _ = TARGETS[target]
     libraries = [("-Wl,-force_load," if name in WHOLE else "") + str(directory / f"lib{name}.a")
@@ -105,7 +134,7 @@ def link_command(target, directory, arch, include, minimum, program):
             *libraries, *frameworks, "-Wl,-fatal_warnings", "-o", program]
 
 
-def check(target, root, include, minimum, libraries):
+def check(target, root, include, minimum, libraries, icu_data, build_skia):
     """Check every architecture of a package. Returns the number of problems."""
     platform, _, _, archs = TARGETS[target]
     failures = 0
@@ -131,6 +160,10 @@ def check(target, root, include, minimum, libraries):
                     versions = object_versions(output(["otool", "-arch", part, "-l", library]))
                     for problem in version_problems(versions, platform, minimum):
                         fail(f"{library} {part}: {problem}")
+                if name == "libskunicode_icu.a":
+                    for problem in word_data_problems(library.read_bytes(), icu_data,
+                                                      len(slices), build_skia):
+                        fail(f"{library}: {problem}")
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
                 fail(f"{library}: {error}\n{error.stderr or ''}")
         if failures != before:
@@ -154,12 +187,14 @@ def main(argv=None):
     parser.add_argument("target", choices=TARGETS)
     parser.add_argument("libdir", type=Path, help="lib directory of the package")
     parser.add_argument("--include", type=Path, required=True, help="include directory of the package")
+    parser.add_argument("--icu-data", type=Path, required=True,
+                        help="share/icudtl.dat of the package, the ICU data of the other platforms")
     parser.add_argument("--min-version", default=build_skia.IOS_MIN_VERSION,
                         help="minimum iOS of the build (default: %(default)s)")
     args = parser.parse_args(argv)
     libraries = build_skia.LIBS["ios"] + build_skia.GPU_LIBS["ios"]
     return 1 if check(args.target, args.libdir.resolve(), args.include.resolve(),
-                      args.min_version, libraries) else 0
+                      args.min_version, libraries, args.icu_data.read_bytes(), build_skia) else 0
 
 
 if __name__ == "__main__":
